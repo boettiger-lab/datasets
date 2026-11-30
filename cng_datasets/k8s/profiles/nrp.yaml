@@ -18,6 +18,11 @@ rclone_remote: nrp
 priority_class: ""
 namespace: geo-workflows
 node_affinity: gpu-avoid
+# No nodeSelector: gpu-avoid places pods on NRP.
+node_selector: null
+# The NRP catalogue buckets are public: setup-bucket makes them public-read
+# and sets CORS.
+public_bucket: true
 # Largest Armada pod NRP admits. Armada pods have no controller, and the
 # admission webhook limits such pods to 16 cores and 32Gi (#183).
 armada_max_cpu: "16"

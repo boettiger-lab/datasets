@@ -265,3 +265,88 @@ main()
                             text=True, env={"PATH": "/nonexistent", "HOME": str(tmp_path)})
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "nogdal-hex.yaml").exists()
+
+
+class TestPrivateBucket:
+    @pytest.mark.timeout(10)
+    def test_public_default_keeps_setup_bucket(self, tmp_path):
+        generate_dataset_workflow(dataset_name="pub", source_url=FIXTURE_URL,
+                                  bucket="b", output_dir=str(tmp_path))
+        assert (tmp_path / "pub-setup-bucket.yaml").exists()
+        assert "pub-setup-bucket.yaml" in yaml.safe_load(
+            (tmp_path / "configmap.yaml").read_text())["data"]
+
+    @pytest.mark.timeout(10)
+    def test_private_bucket_drops_setup_bucket_everywhere(self, tmp_path, capsys):
+        out = tmp_path / "out"
+        out.mkdir()
+        # A file left from an earlier, public generation must not survive.
+        (out / "priv-setup-bucket.yaml").write_text("stale")
+        generate_dataset_workflow(dataset_name="priv", source_url=FIXTURE_URL,
+                                  bucket="b", output_dir=str(out), backend="armada",
+                                  profile=_profile(tmp_path, public_bucket=False))
+        printed = capsys.readouterr().out
+        assert not (out / "priv-setup-bucket.yaml").exists()
+        assert not (out / "armada-priv-setup-bucket.yaml").exists()
+        assert "priv-setup-bucket.yaml" not in printed
+        configmap = yaml.safe_load((out / "configmap.yaml").read_text())
+        assert not any("setup-bucket" in k for k in configmap["data"])
+        # The orchestrator skips the step when the ConfigMap lacks it.
+        workflow = (out / "workflow.yaml").read_text()
+        assert "if [ -f /yamls/priv-setup-bucket.yaml ]" in workflow
+
+    @pytest.mark.timeout(60)
+    def test_raster_private_bucket(self, tmp_path, monkeypatch):
+        import cng_datasets.raster.cog as cog
+        monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
+        from cng_datasets.k8s.workflows import generate_raster_workflow
+        generate_raster_workflow(dataset_name="rpriv", source_urls="https://example.com/x.tif",
+                                 bucket="b", output_dir=str(tmp_path / "out"),
+                                 profile=_profile(tmp_path, public_bucket="false"))
+        out = tmp_path / "out"
+        assert not (out / "rpriv-setup-bucket.yaml").exists()
+        assert "if [ -f /yamls/rpriv-setup-bucket.yaml ]" in (out / "workflow.yaml").read_text()
+
+
+class TestNodeSelector:
+    @pytest.mark.timeout(10)
+    def test_profile_node_selector_on_every_pod(self, tmp_path):
+        out = tmp_path / "out"
+        generate_dataset_workflow(
+            dataset_name="sel", source_url=FIXTURE_URL, bucket="b", output_dir=str(out),
+            profile=_profile(tmp_path, node_affinity="none",
+                             node_selector={"kubernetes.io/arch": "amd64"}))
+        jobs = list(_jobs(out))
+        assert jobs
+        for name, job in jobs:
+            spec = job["spec"]["template"]["spec"]
+            assert spec["nodeSelector"] == {"kubernetes.io/arch": "amd64"}, name
+            assert "affinity" not in spec, name
+
+    @pytest.mark.timeout(10)
+    def test_survives_armada_conversion(self, tmp_path):
+        out = tmp_path / "out"
+        generate_dataset_workflow(
+            dataset_name="sel", source_url=FIXTURE_URL, bucket="b", output_dir=str(out),
+            backend="armada",
+            profile=_profile(tmp_path, node_selector={"kubernetes.io/arch": "amd64"}))
+        armada = yaml.safe_load((out / "armada-sel-convert.yaml").read_text())
+        assert armada["jobs"][0]["podSpec"]["nodeSelector"] == {"kubernetes.io/arch": "amd64"}
+
+    @pytest.mark.timeout(10)
+    def test_default_has_no_node_selector(self, tmp_path):
+        generate_dataset_workflow(dataset_name="sel", source_url=FIXTURE_URL,
+                                  bucket="b", output_dir=str(tmp_path))
+        for name, job in _jobs(tmp_path):
+            assert "nodeSelector" not in job["spec"]["template"]["spec"], name
+
+
+class TestConvertStorage:
+    @pytest.mark.timeout(10)
+    def test_flag_sets_convert_ephemeral_storage(self, tmp_path):
+        generate_dataset_workflow(dataset_name="cs", source_url=FIXTURE_URL, bucket="b",
+                                  output_dir=str(tmp_path), convert_storage="80Gi")
+        job = yaml.safe_load((tmp_path / "cs-convert.yaml").read_text())
+        res = job["spec"]["template"]["spec"]["containers"][0]["resources"]
+        assert res["requests"]["ephemeral-storage"] == "80Gi"
+        assert res["limits"]["ephemeral-storage"] == "80Gi"

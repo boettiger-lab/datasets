@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Private buckets, node selectors and convert disk** (#373). Three more profile settings for builds off NRP:
+  - `public_bucket` (default true). When false, no setup-bucket step is generated, kept in the ConfigMap or printed in the run order, and the orchestrators skip it. That step makes the bucket public-read, which would expose a private build's data, and a key scoped to one bucket cannot create buckets anyway.
+  - `node_selector`, a map of node labels written as every pod's `nodeSelector`, e.g. `kubernetes.io/arch: amd64`. Off NRP the `gpu-avoid` label can be on every node, and some Armada servers match only a few labels.
+  - `workflow --convert-storage` (default 50Gi, the house per-pod norm). The convert pod asked for no ephemeral storage, though it copies a remote `.gdb` to `/tmp` before reading it.
+
 ### Fixed
 - **Profiles can describe a cluster and store other than NRP** (#373). Several settings were hardwired to NRP whatever `--profile` said, which broke a private build on another cluster:
   - New profile key `s3_https` (default false, NRP's internal endpoint). It sets `AWS_HTTPS` in every job, which was always `false`, so an https-only store was unreachable.

@@ -19,6 +19,8 @@ All cluster-specific values in generated Kubernetes job specs default to NRP Nau
 | `namespace` | `geo-workflows` | Namespace the jobs run in, and the default Armada queue |
 | `priority_class` | `""` (omitted) | Kubernetes `priorityClassName`. Omitted means default priority; `opportunistic` is for short, interruptible work only |
 | `node_affinity` | `gpu-avoid` | `gpu-avoid` adds NRP NFD GPU-avoidance rule; `none` omits affinity entirely |
+| `node_selector` | none | Map of node labels written as every pod's `nodeSelector`, e.g. `{kubernetes.io/arch: amd64}`. Off NRP, use it with `node_affinity: none`: the GPU-avoidance label can be on every node of another cluster |
+| `public_bucket` | `true` | `true` adds the setup-bucket step, which makes the bucket public-read and sets CORS. `false` leaves the step out of the files, the ConfigMap and the run order; the bucket must already exist |
 | `armada_queue` | the namespace | Armada queue for `--backend armada` or `auto` |
 | `armada_max_cpu`, `armada_max_memory` | `16`, `32Gi` | Largest Armada pod the cluster admits; generation refuses a bigger one. Empty turns the check off |
 | `armada_lookout_url` | `https://armada-lookout.nrp-nautilus.io` | Armada web UI printed after generating an Armada workflow. Empty prints nothing |
@@ -52,6 +54,9 @@ rclone_remote: minio
 priority_class: ""        # omit priorityClassName
 node_affinity: none       # omit node affinity
 s3_https: true            # the pods' endpoint is https
+public_bucket: false      # private bucket: no setup-bucket step
+node_selector:            # replaces node_affinity off NRP
+  kubernetes.io/arch: amd64
 ```
 
 `s3://` sources are read with the job's own credentials through `s3_endpoint`
