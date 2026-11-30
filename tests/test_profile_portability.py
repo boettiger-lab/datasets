@@ -29,9 +29,11 @@ S3_ENV = ("AWS_S3_ENDPOINT", "AWS_PUBLIC_ENDPOINT", "AWS_ACCESS_KEY_ID",
 def clean_s3_env(monkeypatch):
     for name in S3_ENV:
         monkeypatch.delenv(name, raising=False)
-    ctp._stat_vsis3.cache_clear()
+    # Held here because tests replace ctp._stat_vsis3 with a stub.
+    stat = ctp._stat_vsis3
+    stat.cache_clear()
     yield monkeypatch
-    ctp._stat_vsis3.cache_clear()
+    stat.cache_clear()
 
 
 def _profile(tmp_path, **values):
@@ -46,7 +48,10 @@ def _env(job):
 
 
 def _jobs(out_dir):
+    """The step Jobs, not the orchestrator (workflow.yaml), which only runs kubectl."""
     for f in sorted(Path(out_dir).glob("*.yaml")):
+        if f.name == "workflow.yaml":
+            continue
         doc = yaml.safe_load(f.read_text())
         if isinstance(doc, dict) and doc.get("kind") == "Job":
             yield f.name, doc
