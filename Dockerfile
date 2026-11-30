@@ -27,8 +27,9 @@ RUN git clone --depth 1 --branch 2.79.0 https://github.com/felt/tippecanoe.git /
     && make -C /tmp/tippecanoe install \
     && rm -rf /tmp/tippecanoe
 
-# Install AWS CLI
-RUN curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip" \
+# Install AWS CLI. The image is built for amd64 and arm64 (#374), and the
+# installer is named by `uname -m`: x86_64 or aarch64.
+RUN curl "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" -o "awscliv2.zip" \
     && unzip awscliv2.zip \
     && ./aws/install \
     && rm -rf awscliv2.zip aws
