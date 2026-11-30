@@ -1092,27 +1092,8 @@ def _configure_proj():
         pass
 
 
-# Reducers supported by the exact-extract H3 hex aggregator. "sum"/"mean" are
-# coverage-weighted (#84); "mode" is the categorical majority; "max"/"min" are
-# coverage-agnostic extrema for peak/"max-over-area" rasters like species
-# richness, where sum double-counts and mean averages away the hotspot (#95).
-# "fractions" is the area-accounting reducer for categorical sources (#142):
-# instead of one dominant class per cell (lossy — minority classes inside a
-# mixed cell are absorbed by the mode), it emits one LONG row per present
-# class, (value, frac, h<res>), where frac is the class's coverage-weighted
-# share of the cell. Area of class X is then the cheap hex join
-# SUM(frac * cell_area). nodata is kept as an explicit class so frac sums to
-# <= 1 per cell and the nodata/unclassified share is recoverable rather than
-# silently inflating the real classes.
-# "total" is the area integral of a per-area density (#105): each pixel's
-# value times its true spherical area, summed over the cell, so a raster in
-# Mg/ha gives Mg per cell and SUM() over the table is the grand total. `sum`
-# adds the values themselves, which for a density undercounts by the pixel
-# area (6-7x for the 300 m carbon rasters). It needs --value-units with a
-# per-area denominator, which sets the scale factor.
-# Used both for runtime validation in RasterProcessor.__init__ and as
-# argparse `choices=` in the CLI.
-VALID_HEX_REDUCERS = ("sum", "mean", "mode", "max", "min", "fractions", "total")
+# The reducers live in a GDAL-free module so the CLI can import them (#373).
+from cng_datasets.hex_reducers import VALID_HEX_REDUCERS  # noqa: E402,F401
 
 # exactextract's area-weighted sum: value x pixel area in km2, the pixel's true
 # area on the sphere, so cells at different latitudes integrate correctly.
@@ -1647,11 +1628,11 @@ def _localize_input(input_path: str, cache_dir: str) -> str:
     # the rclone-config secret typically mounted into NRP pods.
     if shutil.which("rclone"):
         try:
-            # Convert s3://bucket/path → nrp:bucket/path for the standard
-            # NRP remote name. Users with a different remote can pre-stage
-            # the file or call with a local path.
+            # Convert s3://bucket/path → <remote>:bucket/path, the remote the
+            # job's profile names (CNG_RCLONE_REMOTE, default nrp; #373).
             if input_path.startswith("s3://"):
-                rclone_src = "nrp:" + input_path[len("s3://"):]
+                from cng_datasets.storage.rclone import rclone_remote
+                rclone_src = f"{rclone_remote()}:" + input_path[len("s3://"):]
             else:
                 rclone_src = input_path
             cmd = ["rclone", "copy", "--s3-no-check-bucket",

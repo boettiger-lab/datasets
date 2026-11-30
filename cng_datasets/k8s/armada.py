@@ -23,8 +23,10 @@ ARMADA_PRIORITY_CLASSES = {
 
 # Non-preemptible. The converter reproduces the *shape* of the k8s job it reads
 # — currently one Armada job per completion, same cpu/memory/runtime — so the
-# units it emits are long-running. A preempted Armada job is not rescheduled
-# (nrp.ai/documentation/userdocs/running/scheduling/) and the Job-level retry
+# units it emits are long-running. On NRP a preempted Armada job is not
+# rescheduled (nrp.ai/documentation/userdocs/running/scheduling/; other servers,
+# such as the lab's cirrus, do requeue — the profile's
+# armada_requeues_preempted says which, #373) and the Job-level retry
 # settings do not survive conversion, so preemptible is the wrong default until
 # units are small enough that losing one is cheap (issue #183).
 DEFAULT_ARMADA_PRIORITY_CLASS = "armada-default"
@@ -63,7 +65,8 @@ def resolve_armada_priority_class(value: Optional[str]) -> Optional[str]:
     return ARMADA_PRIORITY_CLASSES.get(value, value)
 
 
-def _warn_dropped_retry_settings(job_spec: Dict[str, Any], priority_class: str):
+def _warn_dropped_retry_settings(job_spec: Dict[str, Any], priority_class: str,
+                                 requeues_preempted: bool = False):
     """
     Warn about k8s Job-level retry settings that conversion discards.
 
@@ -91,7 +94,7 @@ def _warn_dropped_retry_settings(job_spec: Dict[str, Any], priority_class: str):
         f"  Armada has no per-job equivalent (retries are a server-side "
         f"setting), so a failed job stays failed."
     )
-    if priority_class == ARMADA_PRIORITY_CLASSES["preemptible"]:
+    if priority_class == ARMADA_PRIORITY_CLASSES["preemptible"] and not requeues_preempted:
         message += (
             "\n  This job is also preemptible, and preempted Armada jobs are "
             "not rescheduled — a preemption\n"
@@ -129,6 +132,7 @@ def k8s_job_to_armada(
     queue: str,
     job_set_id: str,
     priority_class: Optional[str] = None,
+    requeues_preempted: bool = False,
 ) -> Dict[str, Any]:
     """
     Convert a single-pod k8s Job spec to Armada submission format.
@@ -140,6 +144,9 @@ def k8s_job_to_armada(
         priority_class: Armada priority class, either a literal name
             ("armada-default") or a shorthand ("default", "preemptible",
             "high"). Defaults to DEFAULT_ARMADA_PRIORITY_CLASS when None.
+        requeues_preempted: Whether the Armada server requeues a preempted
+            job. When it does, the warning that a preemption loses the unit is
+            left out (#373).
 
     Returns:
         Armada submission dict ready for YAML serialization
@@ -147,7 +154,7 @@ def k8s_job_to_armada(
     priority_class = resolve_armada_priority_class(priority_class)
     if priority_class is None:
         priority_class = _map_priority_class(job_spec)
-    _warn_dropped_retry_settings(job_spec, priority_class)
+    _warn_dropped_retry_settings(job_spec, priority_class, requeues_preempted)
 
     namespace = job_spec["metadata"].get("namespace", queue)
     pod_spec = _extract_pod_spec(job_spec)
@@ -169,6 +176,7 @@ def k8s_indexed_job_to_armada(
     job_set_id: str,
     priority_class: Optional[str] = None,
     indices: Optional[List[int]] = None,
+    requeues_preempted: bool = False,
 ) -> Dict[str, Any]:
     """
     Convert a k8s Indexed Job to multiple Armada jobs.
@@ -189,6 +197,7 @@ def k8s_indexed_job_to_armada(
             retry-policies` returns Unimplemented) and a preempted job is not
             rescheduled, so re-running the handful of units that failed is a
             normal pipeline stage rather than an exception (issue #183).
+        requeues_preempted: As for k8s_job_to_armada.
 
     Returns:
         Armada submission dict with one job per expanded completion index
@@ -196,7 +205,7 @@ def k8s_indexed_job_to_armada(
     priority_class = resolve_armada_priority_class(priority_class)
     if priority_class is None:
         priority_class = _map_priority_class(job_spec)
-    _warn_dropped_retry_settings(job_spec, priority_class)
+    _warn_dropped_retry_settings(job_spec, priority_class, requeues_preempted)
 
     completions = job_spec["spec"]["completions"]
     namespace = job_spec["metadata"].get("namespace", queue)
@@ -305,6 +314,7 @@ def convert_workflow_to_armada(
     priority_class: Optional[str] = None,
     max_cpu: Optional[str] = None,
     max_memory: Optional[str] = None,
+    requeues_preempted: bool = False,
 ) -> List[str]:
     """
     Convert a directory of k8s Job YAMLs to Armada submission YAMLs.
@@ -328,6 +338,8 @@ def convert_workflow_to_armada(
             raises before any file is written: submitted, every one of its
             jobs would fail at admission, and `armadactl submit --dry-run`
             does not catch it (#183). None skips the check.
+        requeues_preempted: Whether the Armada server requeues a preempted
+            job (the profile's armada_requeues_preempted). NRP's does not.
 
     Returns:
         List of generated Armada YAML file paths
@@ -385,6 +397,7 @@ def convert_workflow_to_armada(
                 queue=queue,
                 job_set_id=job_set_id,
                 priority_class=priority_class,
+                requeues_preempted=requeues_preempted,
             )
         else:
             armada_spec = k8s_job_to_armada(
@@ -392,6 +405,7 @@ def convert_workflow_to_armada(
                 queue=queue,
                 job_set_id=job_set_id,
                 priority_class=priority_class,
+                requeues_preempted=requeues_preempted,
             )
 
         out_file = out_path / f"armada-{yaml_file.name}"

@@ -11,15 +11,18 @@ All cluster-specific values in generated Kubernetes job specs default to NRP Nau
 | Setting | Default (NRP Nautilus) | Description |
 |---------|----------------------|-------------|
 | `s3_endpoint` | `rook-ceph-rgw-nautiluss3.rook` | Internal S3 endpoint injected into every job pod as `AWS_S3_ENDPOINT` |
-| `s3_public_endpoint` | `s3-west.nrp-nautilus.io` | Public-facing endpoint used in PMTiles URL construction |
+| `s3_https` | `false` | Whether pods reach `s3_endpoint` over https (`AWS_HTTPS`). NRP's internal endpoint is plain http; a store with only an https endpoint needs `true` |
+| `s3_public_endpoint` | `s3-west.nrp-nautilus.io` | Public https endpoint. Generation reads `s3://` sources through it, signed when local S3 credentials are set and anonymously otherwise; jobs use it (`AWS_PUBLIC_ENDPOINT`) as the fallback for a source their own credentials can't read |
 | `s3_secret_name` | `aws` | Kubernetes secret providing `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` |
 | `rclone_secret_name` | `rclone-config` | Kubernetes secret providing the rclone configuration file |
-| `rclone_remote` | `nrp` | Rclone remote name used in setup-bucket and PMTiles upload commands |
+| `rclone_remote` | `nrp` | Rclone remote name for every upload and localization, in shell steps and (as `CNG_RCLONE_REMOTE`) in the Python steps |
 | `namespace` | `geo-workflows` | Namespace the jobs run in, and the default Armada queue |
 | `priority_class` | `""` (omitted) | Kubernetes `priorityClassName`. Omitted means default priority; `opportunistic` is for short, interruptible work only |
 | `node_affinity` | `gpu-avoid` | `gpu-avoid` adds NRP NFD GPU-avoidance rule; `none` omits affinity entirely |
 | `armada_queue` | the namespace | Armada queue for `--backend armada` or `auto` |
 | `armada_max_cpu`, `armada_max_memory` | `16`, `32Gi` | Largest Armada pod the cluster admits; generation refuses a bigger one. Empty turns the check off |
+| `armada_lookout_url` | `https://armada-lookout.nrp-nautilus.io` | Armada web UI printed after generating an Armada workflow. Empty prints nothing |
+| `armada_requeues_preempted` | `false` | Whether the Armada server requeues a preempted job. NRP's does not, and the generator warns that a preemptible unit is lost when preempted; set `true` on a server that requeues |
 
 ### Profile Files (recommended for repeated use)
 
@@ -48,7 +51,13 @@ rclone_secret_name: minio-rclone-config
 rclone_remote: minio
 priority_class: ""        # omit priorityClassName
 node_affinity: none       # omit node affinity
+s3_https: true            # the pods' endpoint is https
 ```
+
+`s3://` sources are read with the job's own credentials through `s3_endpoint`
+(GDAL `/vsis3/`, DuckDB httpfs), which is what a private bucket needs, and fall
+back to anonymous https on `s3_public_endpoint` for a public bucket those
+credentials don't cover.
 
 #### Using a profile via CLI
 

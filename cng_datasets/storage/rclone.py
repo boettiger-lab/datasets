@@ -11,6 +11,16 @@ import os
 from pathlib import Path
 
 
+def rclone_remote() -> str:
+    """The rclone remote that ``s3://`` paths map to inside a job.
+
+    Generated jobs set ``CNG_RCLONE_REMOTE`` from the cluster profile's
+    ``rclone_remote``; outside a job it falls back to ``nrp``, the remote the
+    lab's rclone config defines (#373).
+    """
+    return os.environ.get("CNG_RCLONE_REMOTE") or "nrp"
+
+
 def create_public_bucket(
     bucket_name: str,
     remote: str = "nrp",
