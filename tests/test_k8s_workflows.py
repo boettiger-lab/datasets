@@ -2902,6 +2902,20 @@ class TestResourceNorms:
                     assert n <= self.MAX_PODS, f"{name}: parallelism={n}"
 
     @pytest.mark.timeout(60)
+    def test_convert_asks_for_ephemeral_storage(self, monkeypatch):
+        """Convert copies a remote .gdb to /tmp, so it must request disk (#373)."""
+        import cng_datasets.k8s.workflows as wf
+        monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            generate_dataset_workflow(
+                dataset_name="cstore", source_url="https://example.com/x.gdb",
+                bucket="b", output_dir=tmpdir)
+            job = yaml.safe_load(open(Path(tmpdir) / "cstore-convert.yaml"))
+        res = job["spec"]["template"]["spec"]["containers"][0]["resources"]
+        assert self._gi(res["requests"]["ephemeral-storage"]) == self.EPHEMERAL_GI
+        assert res["limits"]["ephemeral-storage"] == res["requests"]["ephemeral-storage"]
+
+    @pytest.mark.timeout(60)
     def test_the_k8s_chunk_guideline_matches_the_pod_limit(self):
         """
         The point past which --backend auto sends work to Armada is the pod cap.

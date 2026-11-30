@@ -28,6 +28,7 @@ _CONFIG_KEYS = {
     "rclone_secret_name", "rclone_remote", "priority_class", "node_affinity",
     "namespace", "armada_queue", "armada_max_cpu", "armada_max_memory",
     "s3_https", "armada_lookout_url", "armada_requeues_preempted",
+    "public_bucket", "node_selector",
 }
 
 
@@ -125,6 +126,17 @@ class ClusterConfig:
     priority_class: str = ""
     # Node affinity: "gpu-avoid" (default NRP rule) or "none" (disable)
     node_affinity: str = "gpu-avoid"
+    # Labels every generated pod must run on, written as the pod's
+    # nodeSelector, e.g. {"kubernetes.io/arch": "amd64"}. gpu-avoid matches an
+    # NRP node label that other clusters may set on every node, and some
+    # Armada servers match only a few labels, so off NRP this is often the way
+    # to place pods (#373). None or empty = no nodeSelector.
+    node_selector: Optional[Dict[str, str]] = None
+    # Whether the bucket is public. The setup-bucket step makes it public-read
+    # and sets CORS, which suits NRP's public catalogue. For a private bucket
+    # the step is left out entirely: it would expose the data, and a key scoped
+    # to one bucket cannot create buckets anyway (#373).
+    public_bucket: bool = True
     # Armada's web UI, printed after an Armada workflow is generated. Empty
     # string = print nothing, for a server whose UI address isn't known (#373).
     armada_lookout_url: str = "https://armada-lookout.nrp-nautilus.io"
@@ -136,7 +148,7 @@ class ClusterConfig:
     def __post_init__(self):
         # Profiles are YAML, where `s3_https: "true"` is a string; read the two
         # flags as booleans whichever way they were written.
-        for name in ("s3_https", "armada_requeues_preempted"):
+        for name in ("s3_https", "armada_requeues_preempted", "public_bucket"):
             value = getattr(self, name)
             if isinstance(value, str):
                 setattr(self, name, value.strip().lower() in ("true", "yes", "1", "on"))
@@ -270,6 +282,8 @@ def _apply_scheduling(pod_spec: Dict[str, Any], config: ClusterConfig) -> None:
     affinity = _node_affinity_spec(config)
     if affinity is not None:
         pod_spec["affinity"] = affinity
+    if config.node_selector:
+        pod_spec["nodeSelector"] = {str(k): str(v) for k, v in config.node_selector.items()}
 
 
 def _job_metadata(manager, job_name: str) -> Dict[str, Any]:
@@ -876,6 +890,7 @@ def generate_dataset_workflow(
     layer: Optional[str] = None,
     hex_memory: str = "8Gi",
     convert_memory: Optional[str] = None,
+    convert_storage: str = "50Gi",
     hex_retries: int = DEFAULT_HEX_RETRIES,
     max_failed_indexes: int = DEFAULT_MAX_FAILED_INDEXES,
     max_parallelism: int = 50,
@@ -940,6 +955,9 @@ def generate_dataset_workflow(
         hex_memory: Memory request/limit for hex job pods (default: "8Gi")
         convert_memory: Memory request/limit for the convert job pod
             (default: same as hex_memory, issue #275)
+        convert_storage: Ephemeral storage for the convert pod (default 50Gi,
+            the house per-pod norm). A remote .gdb is copied to the pod's /tmp
+            before it is read, so a large one needs more (#373).
         hex_retries: Per-index retry budget for the hex fan-out
             (backoffLimitPerIndex, default 2). A preemption is already ignored
             by the pod failure policy; this covers everything else that can end
@@ -1108,7 +1126,7 @@ def generate_dataset_workflow(
     _generate_setup_bucket_job(manager, k8s_name, bucket, output_path, git_repo, config)
 
     # Generate conversion job
-    _generate_convert_job(manager, k8s_name, source_urls, bucket, output_path, git_repo, layer, memory=convert_memory or hex_memory, row_group_size=row_group_size, s3_dataset=dataset_name, config=config, simplify_tolerance=simplify_tolerance, trim_strings=trim_strings, lat_column=lat_column, lon_column=lon_column, expect_features=expect_features, spatial_order=spatial_order, csv_sample_size=csv_sample_size)
+    _generate_convert_job(manager, k8s_name, source_urls, bucket, output_path, git_repo, layer, memory=convert_memory or hex_memory, storage=convert_storage, row_group_size=row_group_size, s3_dataset=dataset_name, config=config, simplify_tolerance=simplify_tolerance, trim_strings=trim_strings, lat_column=lat_column, lon_column=lon_column, expect_features=expect_features, spatial_order=spatial_order, csv_sample_size=csv_sample_size)
 
     # Generate pmtiles job(s) (uses converted parquet, not source)
     if pmtiles_chunks is not None:
@@ -1211,7 +1229,8 @@ def generate_dataset_workflow(
     else:
         print(f"\n✓ Generated complete workflow for {dataset_name}")
         print(f"\nFiles created in {output_dir}:")
-        print(f"  - {k8s_name}-setup-bucket.yaml")
+        if config.public_bucket:
+            print(f"  - {k8s_name}-setup-bucket.yaml")
         print(f"  - {k8s_name}-convert.yaml")
         if planned:
             print(f"  - {k8s_name}-plan.yaml")
@@ -1767,7 +1786,8 @@ def generate_raster_workflow(
         print(hex_profile)
         print(hex_profile_hint)
         print(f"\nFiles created in {output_dir}:")
-        print(f"  - {k8s_name}-setup-bucket.yaml")
+        if config.public_bucket:
+            print(f"  - {k8s_name}-setup-bucket.yaml")
         if needs_preprocess:
             print(f"  - {k8s_name}-preprocess-cog.yaml  (mosaic {len(source_urls)} tiles → {cog_key})")
         print(f"  - {k8s_name}-hex.yaml")
@@ -2632,10 +2652,14 @@ wait_job {dataset_name}-merge {namespace} {step_timeout}
 {_WAIT_JOB_SH}
 echo "Starting {dataset_name} raster workflow..."
 
-# Step 0: Setup bucket
-echo "Step 0: Setting up bucket..."
-kubectl apply -f /yamls/{dataset_name}-setup-bucket.yaml -n {namespace}
-wait_job {dataset_name}-setup-bucket {namespace} 600
+# Step 0: Setup bucket (absent for a private bucket, #373)
+if [ -f /yamls/{dataset_name}-setup-bucket.yaml ]; then
+  echo "Step 0: Setting up bucket..."
+  kubectl apply -f /yamls/{dataset_name}-setup-bucket.yaml -n {namespace}
+  wait_job {dataset_name}-setup-bucket {namespace} 600
+else
+  echo "Step 0: Private bucket, no setup step"
+fi
 {preprocess_steps}
 # Step {hex_step_num}: H3 hexagonal tiling
 echo "Step {hex_step_num}: H3 hexagonal tiling..."
@@ -2672,9 +2696,20 @@ echo "  kubectl delete configmap {configmap_name} -n {namespace}"
 
 
 def _generate_setup_bucket_job(manager, dataset_name, bucket, output_path, git_repo, config: ClusterConfig = None):
-    """Generate S3 bucket setup job with public access and CORS."""
+    """Generate S3 bucket setup job with public access and CORS.
+
+    Nothing is written for a private bucket (``public_bucket: false``), and a
+    setup-bucket file left from an earlier generation is removed, so neither the
+    ConfigMap nor the printed run order can include it (#373).
+    """
     if config is None:
         config = ClusterConfig()
+    if not config.public_bucket:
+        (output_path / f"{dataset_name}-setup-bucket.yaml").unlink(missing_ok=True)
+        (output_path / f"armada-{dataset_name}-setup-bucket.yaml").unlink(missing_ok=True)
+        print("  Private bucket (public_bucket: false): no setup-bucket step; "
+              "the bucket must already exist")
+        return
     pod_spec = {
         "restartPolicy": "Never",
         "containers": [{
@@ -2724,7 +2759,7 @@ echo "Bucket setup complete!"
     manager.save_job_yaml(job_spec, str(output_path / f"{dataset_name}-setup-bucket.yaml"))
 
 
-def _generate_convert_job(manager, dataset_name, source_urls, bucket, output_path, git_repo, layer=None, memory="8Gi", row_group_size=100000, s3_dataset=None, config: ClusterConfig = None, simplify_tolerance=None, trim_strings=False, lat_column=None, lon_column=None, expect_features=None, spatial_order=True, csv_sample_size=None):
+def _generate_convert_job(manager, dataset_name, source_urls, bucket, output_path, git_repo, layer=None, memory="8Gi", storage="50Gi", row_group_size=100000, s3_dataset=None, config: ClusterConfig = None, simplify_tolerance=None, trim_strings=False, lat_column=None, lon_column=None, expect_features=None, spatial_order=True, csv_sample_size=None):
     """Generate GeoParquet conversion job."""
     if config is None:
         config = ClusterConfig()
@@ -2790,8 +2825,8 @@ cng-convert-to-parquet \\
             ],
             "command": ["bash", "-c", convert_cmd],
             "resources": {
-                "requests": {"cpu": "4", "memory": memory},
-                "limits": {"cpu": "4", "memory": memory}
+                "requests": {"cpu": "4", "memory": memory, "ephemeral-storage": storage},
+                "limits": {"cpu": "4", "memory": memory, "ephemeral-storage": storage}
             }
         }],
         "volumes": [
@@ -3624,12 +3659,17 @@ set -e
 {_WAIT_JOB_SH}
 echo "Starting {dataset_name} workflow..."
 
-# Step 0: Setup bucket with public access and CORS
-echo "Step 0: Setting up bucket..."
-kubectl apply -f /yamls/{dataset_name}-setup-bucket.yaml -n {namespace}
+# Step 0: Setup bucket with public access and CORS (absent for a private
+# bucket, #373)
+if [ -f /yamls/{dataset_name}-setup-bucket.yaml ]; then
+  echo "Step 0: Setting up bucket..."
+  kubectl apply -f /yamls/{dataset_name}-setup-bucket.yaml -n {namespace}
 
-echo "Waiting for bucket setup to complete..."
-wait_job {dataset_name}-setup-bucket {namespace} 600
+  echo "Waiting for bucket setup to complete..."
+  wait_job {dataset_name}-setup-bucket {namespace} 600
+else
+  echo "Step 0: Private bucket, no setup step"
+fi
 
 # Step 1: Convert to optimized GeoParquet (needed by both pmtiles and hex jobs)
 echo "Step 1: Converting to optimized GeoParquet..."
