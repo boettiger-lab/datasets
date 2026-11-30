@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Profiles can describe a cluster and store other than NRP** (#373). Several settings were hardwired to NRP whatever `--profile` said, which broke a private build on another cluster:
+  - New profile key `s3_https` (default false, NRP's internal endpoint). It sets `AWS_HTTPS` in every job, which was always `false`, so an https-only store was unreachable.
+  - `s3://` sources are no longer rewritten to `https://s3-west.nrp-nautilus.io` in convert or at generation. In a job, GDAL reads them through `/vsis3/` and DuckDB (parquet and CSV sources) through `s3://`, both with the job's own credentials and endpoint, which is what a private bucket needs. When those credentials can't read the object, the read falls back to anonymous https on `AWS_PUBLIC_ENDPOINT`, so a public bucket owned by someone else still works. At generation, the feature count and geometry check read through the profile's `s3_public_endpoint`, signed first when local S3 credentials are set.
+  - The pmtiles job reads the GeoParquet through `/vsis3/` rather than the public address, which a private bucket refuses.
+  - The convert, upload and raster localize steps used an rclone remote named `nrp:` whatever the profile's `rclone_remote` said. Jobs now carry it as `CNG_RCLONE_REMOTE`.
+  - New profile keys `armada_lookout_url` (empty prints nothing) and `armada_requeues_preempted` (true drops the warning that a preempted unit is lost, which is wrong on a server that requeues).
+  - The configmap's generation command is now the full command line, flags and all, so a build can be regenerated from it. It used to be rebuilt from about six arguments, dropping `--profile`, `--backend`, `--layer`, the memory flags and others.
+  - `workflow`, `raster-workflow` and `mdim-workflow` no longer need GDAL installed. The CLI imported the hex reducer list from `raster/cog.py`, which loads GDAL at import time; the list now lives in `cng_datasets/hex_reducers.py`.
+
 ### Changed
 - **The Docker image is published for linux/arm64 as well as linux/amd64** (#374). Jobs on arm64 nodes, such as cirrus's GB10 nodes, no longer need to be pinned to amd64. Each platform is built on a native GitHub runner and pushed by digest, and a merge job tags one multi-platform index over the two, so every existing tag (`latest`, versions, `main-<sha>`) now resolves to the node's own architecture. The AWS CLI installer in the Dockerfile is chosen by `uname -m` rather than hardcoded to x86_64.
 

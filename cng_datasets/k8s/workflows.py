@@ -6,8 +6,9 @@ multiple coordinated Kubernetes jobs.
 """
 
 from dataclasses import dataclass
-from typing import Optional, Dict, Any, List, Union
+from typing import Optional, Dict, Any, List, Tuple, Union
 from pathlib import Path
+import os
 import json
 import math
 import re
@@ -26,6 +27,7 @@ _CONFIG_KEYS = {
     "s3_endpoint", "s3_public_endpoint", "s3_secret_name",
     "rclone_secret_name", "rclone_remote", "priority_class", "node_affinity",
     "namespace", "armada_queue", "armada_max_cpu", "armada_max_memory",
+    "s3_https", "armada_lookout_url", "armada_requeues_preempted",
 }
 
 
@@ -78,6 +80,10 @@ class ClusterConfig:
     # S3 endpoints
     s3_endpoint: str = "rook-ceph-rgw-nautiluss3.rook"
     s3_public_endpoint: str = "s3-west.nrp-nautilus.io"
+    # Whether pods reach s3_endpoint over https. NRP's internal endpoint is
+    # plain http; a store with only a public https endpoint needs true (#373).
+    # The public endpoint is always https.
+    s3_https: bool = False
     # K8s secret names
     s3_secret_name: str = "aws"
     rclone_secret_name: str = "rclone-config"
@@ -119,6 +125,21 @@ class ClusterConfig:
     priority_class: str = ""
     # Node affinity: "gpu-avoid" (default NRP rule) or "none" (disable)
     node_affinity: str = "gpu-avoid"
+    # Armada's web UI, printed after an Armada workflow is generated. Empty
+    # string = print nothing, for a server whose UI address isn't known (#373).
+    armada_lookout_url: str = "https://armada-lookout.nrp-nautilus.io"
+    # Whether this Armada server requeues a preempted job. NRP's does not, so a
+    # preemptible unit is lost when preempted and the generator warns; the
+    # lab's cirrus server does, and the warning would be wrong there (#373).
+    armada_requeues_preempted: bool = False
+
+    def __post_init__(self):
+        # Profiles are YAML, where `s3_https: "true"` is a string; read the two
+        # flags as booleans whichever way they were written.
+        for name in ("s3_https", "armada_requeues_preempted"):
+            value = getattr(self, name)
+            if isinstance(value, str):
+                setattr(self, name, value.strip().lower() in ("true", "yes", "1", "on"))
 
 
 # Built-in profiles directory (ships with the package)
@@ -214,8 +235,11 @@ def _s3_env_vars(config: ClusterConfig) -> List[Dict[str, Any]]:
         {"name": "AWS_SECRET_ACCESS_KEY", "valueFrom": {"secretKeyRef": {"name": config.s3_secret_name, "key": "AWS_SECRET_ACCESS_KEY"}}},
         {"name": "AWS_S3_ENDPOINT", "value": config.s3_endpoint},
         {"name": "AWS_PUBLIC_ENDPOINT", "value": config.s3_public_endpoint},
-        {"name": "AWS_HTTPS", "value": "false"},
+        {"name": "AWS_HTTPS", "value": "true" if config.s3_https else "false"},
         {"name": "AWS_VIRTUAL_HOSTING", "value": "FALSE"},
+        # The rclone remote the pod's own code uploads and localizes through.
+        # Shell steps take config.rclone_remote directly; Python steps read this.
+        {"name": "CNG_RCLONE_REMOTE", "value": config.rclone_remote},
     ]
 
 
@@ -548,7 +572,37 @@ def _validate_k8s_name(k8s_name: str, original: str) -> None:
         )
 
 
-def _count_source_features(source_urls: Union[str, List[str]], layer: str = None) -> int:
+def _gdal_source_candidates(
+    url: str, config: Optional["ClusterConfig"] = None
+) -> List[Tuple[str, Optional[Dict[str, str]]]]:
+    """GDAL paths to try for *url* from the machine generating the workflow.
+
+    Each entry is ``(path, env)``, where ``env`` is the environment for the
+    ``ogrinfo`` subprocess (None = inherit). An ``s3://`` source used to be
+    rewritten to NRP's public address whatever the profile said, so a source on
+    any other store, or a private one, could not be counted (#373). It now
+    reads through the profile's public endpoint: first with a signed /vsis3/
+    request when this machine has S3 credentials, so a private source can be
+    counted, then anonymously over https, so a public bucket the credentials
+    don't cover still can.
+    """
+    if config is None:
+        config = ClusterConfig()
+    if url.startswith('s3://'):
+        key = url[len('s3://'):]
+        public = (f"/vsicurl/https://{config.s3_public_endpoint}/{key}", None)
+        if os.environ.get("AWS_ACCESS_KEY_ID") and os.environ.get("AWS_SECRET_ACCESS_KEY"):
+            env = {**os.environ, "AWS_S3_ENDPOINT": config.s3_public_endpoint,
+                   "AWS_HTTPS": "YES", "AWS_VIRTUAL_HOSTING": "FALSE"}
+            return [(f"/vsis3/{key}", env), public]
+        return [public]
+    if url.startswith(('http://', 'https://')):
+        return [(f"/vsicurl/{url}", None)]
+    return [(url, None)]
+
+
+def _count_source_features(source_urls: Union[str, List[str]], layer: str = None,
+                           config: Optional["ClusterConfig"] = None) -> int:
     """
     Count features in source file(s) (shapefile, geopackage, etc.) using GDAL with vsicurl.
     For .zip files, it downloads, extracts, and counts features in all shapefiles.
@@ -566,13 +620,14 @@ def _count_source_features(source_urls: Union[str, List[str]], layer: str = None
 
     total_count = 0
     for source_url in source_urls:
-        total_count += _count_single_source(source_url, layer)
+        total_count += _count_single_source(source_url, layer, config=config)
 
     return total_count
 
 
 def _resolve_feature_count(
-    source_urls: List[str], layer: Optional[str], expect_features: Optional[int]
+    source_urls: List[str], layer: Optional[str], expect_features: Optional[int],
+    config: Optional["ClusterConfig"] = None,
 ) -> int:
     """Feature count to size the hex job by, or a ValueError if there is none.
 
@@ -592,7 +647,7 @@ def _resolve_feature_count(
     else:
         print(f"Counting features in {source_urls[0]}...")
     try:
-        return _count_source_features(source_urls, layer=layer)
+        return _count_source_features(source_urls, layer=layer, config=config)
     except Exception as e:
         if expect_features is not None:
             print(
@@ -611,7 +666,8 @@ def _resolve_feature_count(
         ) from e
 
 
-def _count_single_source(source_url: str, layer: str = None) -> int:
+def _count_single_source(source_url: str, layer: str = None,
+                         config: Optional["ClusterConfig"] = None) -> int:
     """
     Count features in a single source file.
 
@@ -639,9 +695,9 @@ def _count_single_source(source_url: str, layer: str = None) -> int:
             # Handle S3 vs HTTP
             download_url = source_url
             if source_url.startswith('s3://'):
-                 if "nrp-nautilus.io" in source_url or "public-iucn" in source_url:
-                     path = source_url.replace("s3://", "")
-                     download_url = f"https://s3-west.nrp-nautilus.io/{path}"
+                path = source_url[len('s3://'):]
+                public_endpoint = (config or ClusterConfig()).s3_public_endpoint
+                download_url = f"https://{public_endpoint}/{path}"
 
             # Strip vsicurl if present (legacy compat)
             if download_url.startswith('/vsicurl/'):
@@ -693,47 +749,28 @@ def _count_single_source(source_url: str, layer: str = None) -> int:
             if 'temp_dir' in locals() and os.path.exists(temp_dir):
                 shutil.rmtree(temp_dir)
 
-    # Convert s3:// URLs to https:// for vsicurl
-    if source_url.startswith('s3://'):
-        path = source_url.replace('s3://', '')
-        source_url = f"https://s3-west.nrp-nautilus.io/{path}"
-
-    # Use vsicurl prefix for remote files
-    if source_url.startswith('http://') or source_url.startswith('https://'):
-        gdal_path = f"/vsicurl/{source_url}"
-    else:
-        gdal_path = source_url
-
-    # Use ogrinfo to count features
-    if layer:
-        # Query specific layer for multi-layer sources (GDB, GPKG)
-        result = subprocess.run(
-            ['ogrinfo', '-so', gdal_path, layer],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=30,
-        )
-    else:
-        # -al: all layers (for single-layer sources)
-        result = subprocess.run(
-            ['ogrinfo', '-so', '-al', gdal_path],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=30,
-        )
-
-    # Parse output to find "Feature Count: XXXXX"
-    for line in result.stdout.split('\n'):
-        if 'Feature Count:' in line:
-            count_str = line.split(':')[1].strip()
-            return int(count_str)
-
-    raise ValueError("Could not find feature count in ogrinfo output")
+    errors = []
+    for gdal_path, env in _gdal_source_candidates(source_url, config):
+        # -al: all layers (for single-layer sources); a named layer for
+        # multi-layer sources (GDB, GPKG)
+        cmd = ['ogrinfo', '-so', gdal_path] + ([layer] if layer else ['-al'])
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True,
+                                    check=True, timeout=30, env=env)
+            # Parse output to find "Feature Count: XXXXX"
+            for line in result.stdout.split('\n'):
+                if 'Feature Count:' in line:
+                    return int(line.split(':')[1].strip())
+            raise ValueError(f"Could not find feature count in ogrinfo output for {gdal_path}")
+        except Exception as e:
+            errors.append(e)
+    if len(errors) == 1:
+        raise errors[0]
+    raise RuntimeError("; ".join(str(e) for e in errors)) from errors[-1]
 
 
-def _detect_geometry_type(source_urls: Union[str, List[str]], layer: str = None) -> str:
+def _detect_geometry_type(source_urls: Union[str, List[str]], layer: str = None,
+                          config: Optional["ClusterConfig"] = None) -> str:
     """Detect the predominant geometry type from source file(s).
 
     Returns one of 'point', 'line', 'polygon', or 'unknown'.  Uses the
@@ -744,33 +781,23 @@ def _detect_geometry_type(source_urls: Union[str, List[str]], layer: str = None)
 
     url = source_urls[0] if isinstance(source_urls, list) else source_urls
 
-    # Convert s3:// to https:// for vsicurl
-    if url.startswith('s3://'):
-        path = url.replace('s3://', '')
-        url = f"https://s3-west.nrp-nautilus.io/{path}"
+    for gdal_path, env in _gdal_source_candidates(url, config):
+        try:
+            cmd = ['ogrinfo', '-so', gdal_path] + ([layer] if layer else ['-al'])
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env=env)
+            if result.returncode != 0:
+                continue
+            output = result.stdout.lower()
 
-    if url.startswith('http://') or url.startswith('https://'):
-        gdal_path = f"/vsicurl/{url}"
-    else:
-        gdal_path = url
-
-    try:
-        cmd = ['ogrinfo', '-so', gdal_path]
-        if layer:
-            cmd.append(layer)
-        else:
-            cmd.append('-al')
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-        output = result.stdout.lower()
-
-        if 'line string' in output or 'linestring' in output or 'multi line string' in output:
-            return 'line'
-        if 'point' in output or 'multi point' in output:
-            return 'point'
-        if 'polygon' in output or 'multi polygon' in output:
-            return 'polygon'
-    except Exception:
-        pass
+            if 'line string' in output or 'linestring' in output or 'multi line string' in output:
+                return 'line'
+            if 'point' in output or 'multi point' in output:
+                return 'point'
+            if 'polygon' in output or 'multi polygon' in output:
+                return 'polygon'
+            break
+        except Exception:
+            continue
 
     return 'unknown'
 
@@ -884,6 +911,7 @@ def generate_dataset_workflow(
     rclone_remote: Optional[str] = None,
     priority_class: Optional[str] = None,
     node_affinity: Optional[str] = None,
+    generation_command: Optional[str] = None,
     # Backwards compatibility: accept source_url (singular)
     source_url: Union[str, List[str]] = None,
 ):
@@ -944,6 +972,10 @@ def generate_dataset_workflow(
             preempted Armada job is not rescheduled and the k8s Job-level retry
             settings do not survive conversion (issue #183). Ignored when
             backend is "k8s".
+        generation_command: The command line that generated this workflow,
+            recorded in configmap.yaml. The CLI passes its full argv so the
+            build can be regenerated exactly (#373); without it, a command is
+            rebuilt from the main arguments only.
         chunk_size: Features per hex chunk (default 1000). Lower it for a
             dataset with few but very large features, whose peak memory is set
             by the cells of the largest features in a chunk rather than by the
@@ -1019,7 +1051,7 @@ def generate_dataset_workflow(
     # Count features to size the hex fan-out. This runs before any manifest is
     # written: when the source can't be read, the workflow must fail rather than
     # emit a plausible-looking fan-out sized for a made-up count (issue #235).
-    total_rows = _resolve_feature_count(source_urls, layer, expect_features)
+    total_rows = _resolve_feature_count(source_urls, layer, expect_features, config=config)
     chunk_size, completions, parallelism = _calculate_chunking(
         total_rows, max_completions=max_completions, max_parallelism=max_parallelism,
         target_chunk_size=(_DEFAULT_TARGET_CHUNK_SIZE if requested_chunk_size is None
@@ -1062,7 +1094,7 @@ def generate_dataset_workflow(
         print(f"  Variable resolution by area: {resolution_by_area} (finest res {h3_resolution})")
     # Auto-detect geometry type and set H3 resolution default if not specified
     elif h3_resolution is None:
-        geom_type = _detect_geometry_type(source_urls, layer=layer)
+        geom_type = _detect_geometry_type(source_urls, layer=layer, config=config)
         h3_resolution = _DEFAULT_H3_RESOLUTION.get(geom_type, 10)
         print(f"  Detected geometry type: {geom_type} — using H3 resolution {h3_resolution}")
         if geom_type == 'line':
@@ -1140,7 +1172,7 @@ def generate_dataset_workflow(
         gen_command += f" --cells-per-chunk {cells_per_chunk:.0f}"
 
     # Generate ConfigMap YAML from job files
-    _generate_configmap(k8s_name, namespace, output_path, gen_command)
+    _generate_configmap(k8s_name, namespace, output_path, generation_command or gen_command)
 
     # Generate Argo workflow with ConfigMap-based approach
     _generate_argo_workflow(k8s_name, namespace, output_path, output_dir,
@@ -1155,6 +1187,7 @@ def generate_dataset_workflow(
             priority_class=armada_priority_class,
             max_cpu=config.armada_max_cpu,
             max_memory=config.armada_max_memory,
+            requeues_preempted=config.armada_requeues_preempted,
         )
         effective_priority = (
             resolve_armada_priority_class(armada_priority_class)
@@ -1173,7 +1206,8 @@ def generate_dataset_workflow(
             armada_file = output_path / f"armada-{k8s_name}-{step}.yaml"
             if armada_file.exists():
                 print(f"  armadactl submit {output_dir}/armada-{k8s_name}-{step}.yaml")
-        print("\nMonitor at: https://armada-lookout.nrp-nautilus.io")
+        if config.armada_lookout_url:
+            print(f"\nMonitor at: {config.armada_lookout_url}")
     else:
         print(f"\n✓ Generated complete workflow for {dataset_name}")
         print(f"\nFiles created in {output_dir}:")
@@ -1288,6 +1322,7 @@ def generate_raster_workflow(
     rclone_remote: Optional[str] = None,
     priority_class: Optional[str] = None,
     node_affinity: Optional[str] = None,
+    generation_command: Optional[str] = None,
     # backwards compat
     source_url: Optional[str] = None,
 ):
@@ -1392,6 +1427,10 @@ def generate_raster_workflow(
             a literal name ("armada-default") or a shorthand ("default",
             "preemptible", "high"). Defaults to non-preemptible (issue #183).
             Ignored when backend is "k8s".
+        generation_command: The command line that generated this workflow,
+            recorded in configmap.yaml. The CLI passes its full argv so the
+            build can be regenerated exactly (#373); without it, a command is
+            rebuilt from the main arguments only.
         source_url: Deprecated alias for source_urls (single URL).
     """
     # backwards compat
@@ -1627,7 +1666,7 @@ def generate_raster_workflow(
     gen_command += f" --hex-resampling {hex_resampling}"
 
     # Generate ConfigMap and orchestrator workflow
-    _generate_raster_configmap(k8s_name, namespace, output_path, gen_command,
+    _generate_raster_configmap(k8s_name, namespace, output_path, generation_command or gen_command,
                                needs_preprocess, needs_merge=bool(chunk_resolution))
     _generate_raster_argo_workflow(k8s_name, namespace, output_path, output_dir,
                                    needs_preprocess, needs_merge=bool(chunk_resolution),
@@ -1680,6 +1719,7 @@ def generate_raster_workflow(
             priority_class=armada_priority_class,
             max_cpu=config.armada_max_cpu,
             max_memory=config.armada_max_memory,
+            requeues_preempted=config.armada_requeues_preempted,
         )
         effective_priority = (
             resolve_armada_priority_class(armada_priority_class)
@@ -1702,7 +1742,8 @@ def generate_raster_workflow(
             steps.append("merge")
         for step in steps:
             print(f"  armadactl submit {output_dir}/armada-{k8s_name}-{step}.yaml")
-        print("\nMonitor at: https://armada-lookout.nrp-nautilus.io")
+        if config.armada_lookout_url:
+            print(f"\nMonitor at: {config.armada_lookout_url}")
     else:
         print(f"\n✓ Generated raster workflow for {dataset_name}")
         if chunk_resolution:
@@ -1937,6 +1978,7 @@ def generate_mdim_workflow(
     rclone_remote: Optional[str] = None,
     priority_class: Optional[str] = None,
     node_affinity: Optional[str] = None,
+    generation_command: Optional[str] = None,
 ):
     """Generate the fan-out for a (time, lat, lon) cube (issue #181).
 
@@ -2126,7 +2168,7 @@ def generate_mdim_workflow(
                    + " ".join(f"--input {shlex.quote(i)}" for i in inputs) + " "
                    + " ".join(f"--variable {shlex.quote(v)}" for v in variables)
                    + f" --bucket {bucket} --h3-resolution {h3_resolution} --fan-out {fan_out}")
-    _generate_raster_configmap(k8s_name, namespace, output_path, gen_command,
+    _generate_raster_configmap(k8s_name, namespace, output_path, generation_command or gen_command,
                                needs_preprocess=False, needs_merge=bool(merge_chunks))
     _generate_raster_argo_workflow(k8s_name, namespace, output_path, output_dir,
                                    needs_preprocess=False, needs_merge=bool(merge_chunks))
@@ -2141,7 +2183,8 @@ def generate_mdim_workflow(
         files = convert_workflow_to_armada(
             k8s_yaml_dir=str(output_path), dataset_name=k8s_name,
             queue=armada_queue, priority_class=armada_priority_class,
-            max_cpu=config.armada_max_cpu, max_memory=config.armada_max_memory)
+            max_cpu=config.armada_max_cpu, max_memory=config.armada_max_memory,
+            requeues_preempted=config.armada_requeues_preempted)
         print("Armada files:", ", ".join(Path(f).name for f in files))
     elif (chunk_count or 0) > K8S_CHUNK_COUNT_GUIDELINE:
         print(f"  ⚠ {chunk_count} completions exceeds the ~{K8S_CHUNK_COUNT_GUIDELINE}-pod "
@@ -2813,8 +2856,11 @@ def _generate_pmtiles_job(manager, dataset_name, source_url, bucket, output_path
     if config is None:
         config = ClusterConfig()
     s3_dataset = s3_dataset or dataset_name
-    # Use the converted geoparquet instead of original source
-    geoparquet_url = f"https://{config.s3_public_endpoint}/{bucket}/{s3_dataset}.parquet"
+    # Use the converted geoparquet instead of original source. Read it with a
+    # signed /vsis3/ request through the pod's own S3 settings (AWS_S3_ENDPOINT,
+    # AWS_HTTPS and the credentials), not the public https address, which a
+    # private bucket refuses (#373).
+    geoparquet_path = f"/vsis3/{bucket}/{s3_dataset}.parquet"
 
     # For rclone upload, compute the S3 directory that contains the output file
     if '/' in s3_dataset:
@@ -2840,8 +2886,7 @@ def _generate_pmtiles_job(manager, dataset_name, source_url, bucket, output_path
             ],
             "command": ["bash", "-c", f"""set -e
 # Use optimized GeoParquet (has ID column) from convert job
-# GDAL can read parquet via vsicurl
-ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$DATASET.geojsonl /vsicurl/{geoparquet_url} -progress
+ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$DATASET.geojsonl {geoparquet_path} -progress
 
 # Generate PMTiles from GeoJSONSeq
 {_TIPPECANOE_SETUP_SH}# -r1: keep every point at every zoom (issue #319). Without it tippecanoe thins

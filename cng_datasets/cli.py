@@ -4,9 +4,10 @@ Command-line interface for cng-datasets toolkit.
 
 import argparse
 import json
+import shlex
 import sys
 
-from cng_datasets.raster.cog import VALID_HEX_REDUCERS
+from cng_datasets.hex_reducers import VALID_HEX_REDUCERS
 
 # Repeated on every flag that takes h0 grid positions. The two numberings both
 # run 0-121, so a base-cell list passed as positions is always in range and
@@ -701,6 +702,9 @@ def main():
 
 
 def _dispatch(args):
+    # Recorded in a generated workflow's configmap, so the build can be
+    # regenerated exactly as it was asked for (#373).
+    generation_command = shlex.join(["cng-datasets", *sys.argv[1:]])
     if args.command == "vector":
         from .vector import process_vector_chunks
         from .vector.h3_tiling import parse_resolution_by_area
@@ -806,6 +810,7 @@ def _dispatch(args):
             armada_queue=args.armada_queue,
             armada_priority_class=args.armada_priority_class,
             profile=args.profile,
+            generation_command=generation_command,
         )
 
     elif args.command == "raster":
@@ -1023,6 +1028,7 @@ def _dispatch(args):
             rclone_remote=args.rclone_remote,
             priority_class=args.priority_class,
             node_affinity=args.node_affinity,
+            generation_command=generation_command,
         )
 
     elif args.command == "raster-workflow":
@@ -1088,6 +1094,7 @@ def _dispatch(args):
             rclone_remote=args.rclone_remote,
             priority_class=args.priority_class,
             node_affinity=args.node_affinity,
+            generation_command=generation_command,
         )
 
     elif args.command == "storage":

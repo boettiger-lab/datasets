@@ -28,6 +28,8 @@ from urllib.request import urlretrieve
 from urllib.parse import urlparse
 from ..duckdb_memory import to_duckdb_memory_limit
 from ..provenance import kv_metadata_sql
+from ..storage.rclone import rclone_remote
+from ..storage.s3 import configure_s3_credentials
 from .geoparquet import GEOPARQUET_VERSION, covering_columns, plan_covering
 
 
@@ -268,15 +270,50 @@ def _resolve_latlon_columns(
     )
 
 
+def _public_s3_url(key: str) -> str:
+    """``https://`` address of ``bucket/key`` on the store's public endpoint."""
+    endpoint = os.environ.get("AWS_PUBLIC_ENDPOINT") or "s3-west.nrp-nautilus.io"
+    return f"https://{endpoint}/{key}"
+
+
+@functools.lru_cache(maxsize=256)
+def _stat_vsis3(key: str, endpoint: str, https: str) -> bool:
+    # endpoint and https only key the cache, so a changed environment re-checks.
+    try:
+        from osgeo import gdal
+    except ImportError:
+        return False
+    try:
+        return gdal.VSIStatL(f"/vsis3/{key}") is not None
+    except Exception:
+        return False
+
+
+def _signed_s3_readable(key: str) -> bool:
+    """Whether ``bucket/key`` can be read with this job's own S3 settings.
+
+    Generated jobs carry ``AWS_S3_ENDPOINT``, ``AWS_HTTPS`` and credentials,
+    which GDAL's /vsis3/ and DuckDB's httpfs both use. A signed read is the
+    only way into a private bucket (#373). A public bucket that the job's
+    credentials don't cover can refuse a signed request, so callers fall back
+    to the public https address when this is False.
+    """
+    endpoint = os.environ.get("AWS_S3_ENDPOINT")
+    if not (endpoint and os.environ.get("AWS_ACCESS_KEY_ID")):
+        return False
+    return _stat_vsis3(key, endpoint, os.environ.get("AWS_HTTPS", ""))
+
+
 def to_gdal_readable(url: str) -> str:
     """
-    Rewrite a remote source URL into a GDAL /vsicurl path so ST_Read can open it.
+    Rewrite a remote source URL into a path GDAL (and so ST_Read) can open.
 
-    GDAL cannot open a bare ``s3://`` path without /vsis3 credentials configured,
-    and this tool does not set them (issue #153). The NRP object store is reachable
-    over plain HTTPS, so ``s3://bucket/key`` is rewritten to its public HTTPS
-    endpoint and then streamed via /vsicurl. Plain ``http(s)://`` URLs are wrapped
-    in /vsicurl too. Already-VSI (``/vsi*``) and local paths pass through unchanged.
+    GDAL cannot open a bare ``s3://`` path (issue #153). ``s3://bucket/key``
+    becomes ``/vsis3/bucket/key`` when the job's own S3 settings can read it,
+    which is how a private bucket is read (#373), and otherwise
+    ``/vsicurl/`` on the store's public https endpoint (``AWS_PUBLIC_ENDPOINT``,
+    default NRP's). Plain ``http(s)://`` URLs are wrapped in /vsicurl.
+    Already-VSI (``/vsi*``) and local paths pass through unchanged.
 
     Args:
         url: Source dataset URL or path
@@ -287,10 +324,30 @@ def to_gdal_readable(url: str) -> str:
     if url.startswith('/vsi'):
         return url
     if url.startswith('s3://'):
-        url = f"https://s3-west.nrp-nautilus.io/{url[len('s3://'):]}"
+        key = url[len('s3://'):]
+        if _signed_s3_readable(key):
+            return f"/vsis3/{key}"
+        url = _public_s3_url(key)
     if url.lower().startswith(('http://', 'https://')):
         return f"/vsicurl/{url}"
     return url
+
+
+def duckdb_readable(con: duckdb.DuckDBPyConnection, url: str) -> str:
+    """The URL DuckDB should read *url* from, configuring *con* if needed.
+
+    An ``s3://`` source the job's S3 settings can read stays ``s3://``, and
+    *con* gets those settings, so a private bucket is readable (#373).
+    Otherwise it is read over the store's public https endpoint. Other URLs
+    pass through.
+    """
+    if not url.startswith('s3://'):
+        return url
+    key = url[len('s3://'):]
+    if _signed_s3_readable(key):
+        configure_s3_credentials(con)
+        return url
+    return _public_s3_url(key)
 
 
 def _localize_gdb(source_url: str, verbose: bool = False) -> Tuple[str, Optional[str]]:
@@ -330,10 +387,11 @@ def _localize_gdb(source_url: str, verbose: bool = False) -> Tuple[str, Optional
     # .gdb subdir directly to reconstruct <tmp_root>/<name>.gdb/<objects>.
     local_path = os.path.join(tmp_root, basename)
 
-    # Convert s3://bucket/path -> nrp:bucket/path for the standard NRP remote
-    # name (matches _localize_input in the raster path).
+    # Convert s3://bucket/path -> <remote>:bucket/path, the remote the job's
+    # profile names (CNG_RCLONE_REMOTE, default nrp; #373). Matches
+    # _localize_input in the raster path.
     if source_url.startswith('s3://'):
-        rclone_src = 'nrp:' + source_url[len('s3://'):]
+        rclone_src = f"{rclone_remote()}:" + source_url[len('s3://'):]
     else:
         rclone_src = source_url
 
@@ -364,18 +422,19 @@ def download_and_extract(url: str, extract_to: str, verbose: bool = False) -> No
         if verbose:
             print(f"  Downloading {url}...")
 
-        # Handle S3 URLs via https if possible, otherwise rely on system tools or direct download
-        # For simplicity, if it's s3-west.nrp-nautilus.io, we can use requests/urllib
-        # If it's generic s3://, we might need boto3 or rclone?
-        # For now, let's assume http/https or file path
-
         local_zip = os.path.join(extract_to, "downloadpkg.zip")
 
+        # s3:// is read with the job's own S3 settings when they can, which a
+        # private bucket needs, and otherwise over the public endpoint (#373).
         if url.startswith("s3://"):
-            path = url.replace("s3://", "")
-            url = f"https://s3-west.nrp-nautilus.io/{path}"
-
-        if url.startswith(("http://", "https://")):
+            key = url[len("s3://"):]
+            if _signed_s3_readable(key):
+                from osgeo import gdal
+                if gdal.CopyFile(f"/vsis3/{key}", local_zip) not in (0, None):
+                    raise RuntimeError(f"GDAL could not copy /vsis3/{key}")
+            else:
+                urlretrieve(_public_s3_url(key), local_zip)
+        elif url.startswith(("http://", "https://")):
             urlretrieve(url, local_zip)
         else:
             # Assume local file
@@ -1310,12 +1369,7 @@ def process_parquet_input(
     con.execute("SET arrow_large_buffer_size=true")
 
     try:
-        # Convert s3:// URLs to GDAL format for reading
-        read_url = source_url
-        if source_url.startswith('s3://'):
-            # DuckDB spatial extension can read from vsicurl
-            path = source_url.replace('s3://', '')
-            read_url = f"https://s3-west.nrp-nautilus.io/{path}"
+        read_url = duckdb_readable(con, source_url)
 
         # Check for ID column
         print("  Checking for ID column...")
@@ -1579,9 +1633,7 @@ def process_csv_input(
     con.execute("SET arrow_large_buffer_size=true")
 
     try:
-        read_url = source_url
-        if source_url.startswith('s3://'):
-            read_url = f"https://s3-west.nrp-nautilus.io/{source_url[len('s3://'):]}"
+        read_url = duckdb_readable(con, source_url)
 
         # Type inference reads csv_sample_size rows; -1 scans the whole file.
         # DuckDB's 20480-row default types a column that is entirely NULL in the
@@ -1838,14 +1890,13 @@ def upload_to_s3(local_path: str, s3_destination: str, verbose: bool = True) -> 
         s3_destination: S3 destination (s3://bucket/path)
         verbose: Print progress information
     """
-    # Convert s3://bucket/path to rclone format nrp:bucket/path
     if not s3_destination.startswith('s3://'):
         raise ValueError(f"S3 destination must start with s3://: {s3_destination}")
 
-    # Parse s3://bucket/path -> nrp:bucket/path
-    # The 'nrp' remote is configured in rclone for NRP Nautilus S3
+    # Parse s3://bucket/path -> <remote>:bucket/path, the remote the job's
+    # profile names (CNG_RCLONE_REMOTE, default nrp; #373).
     s3_path = s3_destination[5:]  # Remove s3://
-    rclone_dest = f"nrp:{s3_path}"
+    rclone_dest = f"{rclone_remote()}:{s3_path}"
 
     if verbose:
         print(f"  Uploading {local_path} to {s3_destination}...")

@@ -3,6 +3,8 @@
 name: nrp-nautilus
 s3_endpoint: rook-ceph-rgw-nautiluss3.rook
 s3_public_endpoint: s3-west.nrp-nautilus.io
+# The internal endpoint is plain http.
+s3_https: false
 s3_secret_name: aws
 rclone_secret_name: rclone-config
 rclone_remote: nrp
@@ -20,3 +22,7 @@ node_affinity: gpu-avoid
 # admission webhook limits such pods to 16 cores and 32Gi (#183).
 armada_max_cpu: "16"
 armada_max_memory: 32Gi
+# NRP's Armada web UI, and its behaviour on preemption: a preempted job is
+# not requeued, so the generator warns about preemptible units.
+armada_lookout_url: https://armada-lookout.nrp-nautilus.io
+armada_requeues_preempted: false

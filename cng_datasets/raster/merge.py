@@ -26,6 +26,7 @@ import yaml
 
 from cng_datasets.duckdb_memory import to_duckdb_memory_limit
 from cng_datasets.hex_checks import assert_h3_columns_unsigned
+from cng_datasets.storage.rclone import rclone_remote
 from cng_datasets.storage.s3 import configure_s3_credentials
 
 
@@ -34,9 +35,10 @@ def _rclone_dest(output_dir: str) -> Optional[str]:
     if not output_dir.startswith("s3://"):
         return None
     parts = output_dir.replace("s3://", "").split("/", 1)
+    remote = rclone_remote()
     if len(parts) == 2:
-        return f'nrp:{parts[0]}/{parts[1].rstrip("/")}'
-    return f"nrp:{parts[0]}"
+        return f'{remote}:{parts[0]}/{parts[1].rstrip("/")}'
+    return f"{remote}:{parts[0]}"
 
 
 def find_missing_chunks(chunks_dir: str, expect_chunks: int, con=None) -> List[int]:

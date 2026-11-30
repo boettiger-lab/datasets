@@ -32,6 +32,12 @@ class TestToGdalReadable:
     """s3:// and http(s):// sources must be rewritten so ST_Read (GDAL) can open
     them; GDAL cannot open a bare s3:// path without /vsis3 config (#153)."""
 
+    @pytest.fixture(autouse=True)
+    def _no_job_s3_settings(self, monkeypatch):
+        # Without a job's S3 settings, s3:// reads over NRP's public endpoint (#373).
+        for name in ("AWS_S3_ENDPOINT", "AWS_PUBLIC_ENDPOINT", "AWS_ACCESS_KEY_ID"):
+            monkeypatch.delenv(name, raising=False)
+
     def test_s3_rewritten_to_vsicurl_public_endpoint(self):
         assert to_gdal_readable(
             "s3://public-cdfw/raw/fish-passage-pad.geojson"
@@ -1792,6 +1798,12 @@ class TestFindVectorSources:
 
 class TestDownloadAndExtractS3Rewrite:
     """Any s3:// URL is rewritten to the public https endpoint (#130)."""
+
+    @pytest.fixture(autouse=True)
+    def _no_job_s3_settings(self, monkeypatch):
+        # Without a job's S3 settings, s3:// reads over NRP's public endpoint (#373).
+        for name in ("AWS_S3_ENDPOINT", "AWS_PUBLIC_ENDPOINT", "AWS_ACCESS_KEY_ID"):
+            monkeypatch.delenv(name, raising=False)
 
     def test_arbitrary_bucket_is_rewritten(self):
         """s3://public-ca30x30/raw/ds2788.zip must reach urlretrieve as https."""
