@@ -52,9 +52,10 @@ def _jobs(out_dir):
     for f in sorted(Path(out_dir).glob("*.yaml")):
         if f.name == "workflow.yaml":
             continue
-        doc = yaml.safe_load(f.read_text())
-        if isinstance(doc, dict) and doc.get("kind") == "Job":
-            yield f.name, doc
+        # workflow-rbac.yaml holds several documents.
+        for doc in yaml.safe_load_all(f.read_text()):
+            if isinstance(doc, dict) and doc.get("kind") == "Job":
+                yield f.name, doc
 
 
 class TestS3Https:
