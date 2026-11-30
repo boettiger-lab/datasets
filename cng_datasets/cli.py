@@ -689,9 +689,6 @@ def main():
     vthumb.add_argument("--size", type=int, default=512, help="Width in pixels; the height is 3/4 of it")
 
     args = parser.parse_args()
-    # Recorded in a generated workflow's configmap, so the build can be
-    # regenerated exactly as it was asked for (#373).
-    generation_command = shlex.join(["cng-datasets", *sys.argv[1:]])
 
     if not args.command:
         parser.print_help()
@@ -705,6 +702,9 @@ def main():
 
 
 def _dispatch(args):
+    # Recorded in a generated workflow's configmap, so the build can be
+    # regenerated exactly as it was asked for (#373).
+    generation_command = shlex.join(["cng-datasets", *sys.argv[1:]])
     if args.command == "vector":
         from .vector import process_vector_chunks
         from .vector.h3_tiling import parse_resolution_by_area
