@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `node_selector`, a map of node labels written as every pod's `nodeSelector`, e.g. `kubernetes.io/arch: amd64`. Off NRP the `gpu-avoid` label can be on every node, and some Armada servers match only a few labels.
   - `workflow --convert-storage` (default 50Gi, the house per-pod norm). The convert pod asked for no ephemeral storage, though it copies a remote `.gdb` to `/tmp` before reading it.
 
+### Changed
+- **Armada hex jobs are sized by the plan and written in batches** (#373, problems 1 and 2).
+  - With `--backend armada`, `workflow` no longer caps a build at 200 hex chunks, the k8s per-Job guideline. A 12.9M-feature source was packed into 200 chunks of ~64,000 features, whose pods needed more memory than most nodes have. Without `--max-completions`, the plan alone now decides the chunk count.
+  - A planned build's hex jobs can only be written once its plan exists, so generation leaves them out and writes `armada-<name>-hex.json`. After the plan step, the new `cng-datasets armada-hex <that file>` reads the plan's chunk count (or takes `--chunks N`) and writes exactly that many hex jobs. The printed submit order puts it between the plan and repartition steps.
+  - An Armada step with more than 500 jobs is written as numbered batch files (`armada-<name>-hex-0000.yaml`, ...) in one job set. One file per index expanded 13,000 hex jobs into a single 21 MB file, too large to submit or commit.
+  - The printed Armada submit order lists only the files that exist, including batches. For raster it had named a setup-bucket file that a private bucket doesn't have, and the vector order had left out the checksums step.
+- **The Docker image is published for linux/arm64 as well as linux/amd64** (#374). Jobs on arm64 nodes, such as cirrus's GB10 nodes, no longer need to be pinned to amd64. Each platform is built on a native GitHub runner and pushed by digest, and a merge job tags one multi-platform index over the two, so every existing tag (`latest`, versions, `main-<sha>`) now resolves to the node's own architecture. The AWS CLI installer in the Dockerfile is chosen by `uname -m` rather than hardcoded to x86_64.
+
 ### Fixed
 - **Profiles can describe a cluster and store other than NRP** (#373). Several settings were hardwired to NRP whatever `--profile` said, which broke a private build on another cluster:
   - New profile key `s3_https` (default false, NRP's internal endpoint). It sets `AWS_HTTPS` in every job, which was always `false`, so an https-only store was unreachable.
@@ -23,9 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - New profile keys `armada_lookout_url` (empty prints nothing) and `armada_requeues_preempted` (true drops the warning that a preempted unit is lost, which is wrong on a server that requeues).
   - The configmap's generation command is now the full command line, flags and all, so a build can be regenerated from it. It used to be rebuilt from about six arguments, dropping `--profile`, `--backend`, `--layer`, the memory flags and others.
   - `workflow`, `raster-workflow` and `mdim-workflow` no longer need GDAL installed. The CLI imported the hex reducer list from `raster/cog.py`, which loads GDAL at import time; the list now lives in `cng_datasets/hex_reducers.py`.
-
-### Changed
-- **The Docker image is published for linux/arm64 as well as linux/amd64** (#374). Jobs on arm64 nodes, such as cirrus's GB10 nodes, no longer need to be pinned to amd64. Each platform is built on a native GitHub runner and pushed by digest, and a merge job tags one multi-platform index over the two, so every existing tag (`latest`, versions, `main-<sha>`) now resolves to the node's own architecture. The AWS CLI installer in the Dockerfile is chosen by `uname -m` rather than hardcoded to x86_64.
 
 ## [0.21.0] - 2026-11-27
 

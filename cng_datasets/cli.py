@@ -334,6 +334,19 @@ def main():
                                          "of --memory-limit, at most 50M).")
 
     # K8s job generation command
+    armada_hex_parser = subparsers.add_parser(
+        "armada-hex",
+        help="Write a planned Armada build's hex jobs from its finished plan (#373)")
+    armada_hex_parser.add_argument(
+        "spec", help="The armada-<name>-hex.json that `workflow --backend armada` wrote")
+    armada_hex_parser.add_argument(
+        "--chunks", type=int, default=None,
+        help="The plan's chunk count (the 'Chunks:' line of the plan job's log), "
+             "instead of reading the plan from S3")
+    armada_hex_parser.add_argument(
+        "--batch-size", type=int, default=None,
+        help="Armada jobs per file (default 500)")
+
     k8s_parser = subparsers.add_parser("k8s", help="Generate Kubernetes job")
     k8s_parser.add_argument("--job-name", required=True, help="Job name")
     k8s_parser.add_argument("--cmd", nargs="+", required=True, help="Container command", dest="container_command")
@@ -368,7 +381,7 @@ def main():
     workflow_parser.add_argument("--convert-memory", type=str, default=None, help="Memory for the convert job pod (default: same as --hex-memory)")
     workflow_parser.add_argument("--convert-storage", type=str, default="50Gi", help="Ephemeral storage for the convert job pod (default: 50Gi). A remote .gdb is copied to the pod's /tmp first, so raise it for a large one")
     workflow_parser.add_argument("--max-parallelism", type=int, default=50, help="Maximum parallel hex jobs (default: 50)")
-    workflow_parser.add_argument("--max-completions", type=int, default=200, help="Maximum hex job completions (default: 200, increase to reduce chunk size/memory)")
+    workflow_parser.add_argument("--max-completions", type=int, default=None, help="Maximum hex job completions (default: 200 on k8s; none on --backend armada, where the plan decides and `armada-hex` writes the hex jobs after the plan step)")
     workflow_parser.add_argument("--chunk-size", type=int, default=None, metavar="N",
                                  help="Features per hex chunk (default 1000). Lower it for a dataset of few "
                                       "but very large features (ecoregions, countries, basins): hex memory "
@@ -728,6 +741,14 @@ def _dispatch(args):
             plan_url=args.plan,
             polyfill=args.polyfill,
         )
+
+    elif args.command == "armada-hex":
+        from .k8s.armada import armada_hex_from_plan
+        files = armada_hex_from_plan(args.spec, chunks=args.chunks,
+                                     batch_size=args.batch_size)
+        print(f"\nSubmit {len(files)} file(s):")
+        for f in files:
+            print(f"  armadactl submit {f}")
 
     elif args.command == "vector-plan":
         from .vector.chunk_plan import run_plan, DEFAULT_CELLS_PER_CHUNK

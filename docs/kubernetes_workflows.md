@@ -246,7 +246,7 @@ The hex step is an indexed Job whose completions are chunks of the GeoParquet.
 
 - **Planned by cells (default).** The plan step estimates each feature's H3 cell count and cuts chunks at `--cells-per-chunk` (default 5,000,000), never more than 1000 features per chunk. Memory follows cells, not features, so a few continent-sized polygons get their own chunks. Lower `--cells-per-chunk` if hex pods run out of memory or straggle.
 - **Fixed size.** `--chunk-size N` cuts N features per chunk with no plan step. It is mutually exclusive with `--cells-per-chunk`.
-- `--max-completions` (default 200) caps the number of chunks and `--max-parallelism` (default 50) caps the pods alive at once.
+- `--max-completions` caps the number of chunks: 200 by default on k8s, the per-Job guideline, and no cap by default with `--backend armada`, where the plan alone decides. `--max-parallelism` (default 50) caps the pods alive at once.
 
 Raster workflows chunk by H3 cell instead: one h0 base cell per pod by default, or each h0 split into its descendants at `--chunk-resolution N`. `--max-hex-memory 8Gi` picks the coarsest chunk resolution that fits the budget.
 
@@ -386,18 +386,42 @@ armadactl submit my-dataset/armada-my-dataset-setup-bucket.yaml
 armadactl submit my-dataset/armada-my-dataset-convert.yaml
 # wait for completion
 armadactl submit my-dataset/armada-my-dataset-plan.yaml
-# wait for completion
-armadactl submit my-dataset/armada-my-dataset-hex.yaml
+# wait for completion, then write the hex jobs from the plan
+cng-datasets armada-hex my-dataset/armada-my-dataset-hex.json
+armadactl submit my-dataset/armada-my-dataset-hex-0000.yaml   # and each batch it lists
 # wait for completion (this is the long parallel step)
 armadactl submit my-dataset/armada-my-dataset-repartition.yaml
 ```
 
-Monitor progress at https://armada-lookout.nrp-nautilus.io
+Generation prints the exact order for your build. Monitor progress in your
+Armada server's Lookout UI (`armada_lookout_url` in the profile; NRP's is
+https://armada-lookout.nrp-nautilus.io).
+
+### Hex jobs from the plan
+
+A planned vector build's chunk count is decided by its plan step, after
+convert. On k8s the orchestrator sizes the hex Job to the plan. Armada files
+are written ahead of time, so generation leaves the hex step out and writes
+`armada-<name>-hex.json` instead. After the plan job succeeds,
+`cng-datasets armada-hex <that file>` reads the plan's chunk count from S3 and
+writes exactly that many hex jobs. It reads through the profile's public
+endpoint, signed when `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are set.
+Where the plan can't be read from your machine, pass `--chunks N` from the
+`Chunks:` line of the plan job's log.
+
+There is no 200-chunk cap on Armada by default, so a large source is cut into
+the small chunks the plan chooses rather than 200 large ones that need large
+pods. A build with fixed `--chunk-size` writes its hex jobs at generation.
+
+Any step with more than 500 jobs is written as numbered batch files
+(`armada-<name>-hex-0000.yaml`, `-0001`, ...), all in one job set, so each file
+stays small enough to submit and commit. `armada-hex --batch-size` changes the
+size.
 
 ### How It Works
 
 - **Single-pod steps** (setup-bucket, convert, pmtiles, repartition) become one Armada job each
-- **Indexed parallel steps** (hex) are expanded into N individual Armada jobs (one per chunk), each with the chunk index baked into the command. For vector workflows this is up to 200+ jobs; for raster workflows, one per H3 h0 region the build covers — 122 by default, or the length of `--h0-subset`
+- **Indexed parallel steps** (hex) are expanded into N individual Armada jobs (one per chunk), each with the chunk index baked into the command, in batch files of up to 500. For vector workflows N is the plan's chunk count; for raster workflows, one per H3 h0 region the build covers — 122 by default, or the length of `--h0-subset` — or one per chunk at `--chunk-resolution`
 - Converted jobs run at the **non-preemptible `armada-default`** priority class (see below)
 - All existing k8s Job YAMLs are still generated alongside the Armada files, so you can switch between backends without regenerating
 

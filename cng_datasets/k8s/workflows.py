@@ -586,6 +586,32 @@ def _validate_k8s_name(k8s_name: str, original: str) -> None:
         )
 
 
+def _armada_step_files(output_path: Path, k8s_name: str, step: str) -> List[Path]:
+    """A step's Armada files: ``armada-<name>-<step>.yaml`` or its batches."""
+    pattern = re.compile(rf"armada-{re.escape(k8s_name)}-{re.escape(step)}(-\d{{4}})?\.yaml")
+    return sorted(f for f in output_path.glob(f"armada-{k8s_name}-{step}*.yaml")
+                  if pattern.fullmatch(f.name))
+
+
+def _print_armada_submit_order(output_path: Path, output_dir: str, k8s_name: str,
+                               steps: List[str],
+                               deferred: Optional[Dict[str, str]] = None) -> None:
+    """Print `armadactl submit` for each step's files, in order.
+
+    *deferred* maps a step whose files are written later to the command that
+    writes them, printed in that step's place.
+    """
+    for step in steps:
+        if deferred and step in deferred:
+            print(f"  # after {k8s_name}-plan succeeds, write the {step} jobs from its plan:")
+            print(f"  {deferred[step]}")
+            print(f"  armadactl submit {output_dir}/armada-{k8s_name}-{step}*.yaml"
+                  f"  # each file it lists")
+            continue
+        for f in _armada_step_files(output_path, k8s_name, step):
+            print(f"  armadactl submit {output_dir}/{f.name}")
+
+
 def _gdal_source_candidates(
     url: str, config: Optional["ClusterConfig"] = None
 ) -> List[Tuple[str, Optional[Dict[str, str]]]]:
@@ -894,7 +920,7 @@ def generate_dataset_workflow(
     hex_retries: int = DEFAULT_HEX_RETRIES,
     max_failed_indexes: int = DEFAULT_MAX_FAILED_INDEXES,
     max_parallelism: int = 50,
-    max_completions: int = 200,
+    max_completions: Optional[int] = None,
     chunk_size: Optional[int] = None,
     cells_per_chunk: Optional[float] = None,
     intermediate_chunk_size: int = 10,
@@ -967,7 +993,11 @@ def generate_dataset_workflow(
             the Job stops (default 1). Keeps a systematic failure from burning
             hours on the remaining chunks.
         max_parallelism: Maximum parallelism for hex jobs (default: 50)
-        max_completions: Maximum job completions - increase to reduce chunk size (default: 200)
+        max_completions: Maximum job completions - increase to reduce chunk size.
+            Default 200 on k8s, the per-Job guideline. On Armada there is no
+            such cap and none is applied by default: the plan decides the chunk
+            count, and the hex jobs are written from it after the plan step
+            (``cng-datasets armada-hex``, #373).
         lat_column: Latitude column for a CSV point source, passed through to the
             convert step. Without it a CSV source cannot be used here at all
             (issue #188).
@@ -1070,6 +1100,12 @@ def generate_dataset_workflow(
     # written: when the source can't be read, the workflow must fail rather than
     # emit a plausible-looking fan-out sized for a made-up count (issue #235).
     total_rows = _resolve_feature_count(source_urls, layer, expect_features, config=config)
+    if max_completions is None:
+        # Armada has no per-Job completions cap, so the plan alone decides the
+        # chunk count; 200 would pack a large source into 200 fat chunks whose
+        # pods fit few nodes (#373). One chunk per row bounds any plan.
+        max_completions = (max(1, total_rows) if backend == "armada"
+                           else K8S_CHUNK_COUNT_GUIDELINE)
     chunk_size, completions, parallelism = _calculate_chunking(
         total_rows, max_completions=max_completions, max_parallelism=max_parallelism,
         target_chunk_size=(_DEFAULT_TARGET_CHUNK_SIZE if requested_chunk_size is None
@@ -1198,6 +1234,21 @@ def generate_dataset_workflow(
                             pmtiles_chunked=pmtiles_chunks is not None)
 
     if backend == "armada":
+        # A planned build's hex chunk count is known only once its plan step
+        # has run, so its hex jobs are written then, from the plan (#373).
+        deferred = None
+        if planned:
+            spec_path = output_path / f"armada-{k8s_name}-hex.json"
+            spec_path.write_text(json.dumps({
+                "k8s_yaml": f"{k8s_name}-hex.yaml",
+                "plan_url": plan_url,
+                "s3_public_endpoint": config.s3_public_endpoint,
+                "queue": armada_queue,
+                "job_set_id": f"{k8s_name}-hex",
+                "priority_class": armada_priority_class,
+                "requeues_preempted": config.armada_requeues_preempted,
+            }, indent=2) + "\n")
+            deferred = {"hex": f"cng-datasets armada-hex {output_dir}/{spec_path.name}"}
         armada_files = convert_workflow_to_armada(
             k8s_yaml_dir=str(output_path),
             dataset_name=k8s_name,
@@ -1206,6 +1257,7 @@ def generate_dataset_workflow(
             max_cpu=config.armada_max_cpu,
             max_memory=config.armada_max_memory,
             requeues_preempted=config.armada_requeues_preempted,
+            defer_steps={"hex"} if planned else None,
         )
         effective_priority = (
             resolve_armada_priority_class(armada_priority_class)
@@ -1217,13 +1269,14 @@ def generate_dataset_workflow(
         print(f"\nArmada files created in {output_dir}:")
         for f in armada_files:
             print(f"  - {Path(f).name}")
+        if planned:
+            print(f"  - armada-{k8s_name}-hex.json (the hex step, written after the plan)")
         print("\nTo run (submit each step in order):")
-        steps = ["setup-bucket", "convert", "plan", "pmtiles", "pmtiles-parts",
-                 "pmtiles-overview", "hex", "repartition", "pmtiles-merge"]
-        for step in steps:
-            armada_file = output_path / f"armada-{k8s_name}-{step}.yaml"
-            if armada_file.exists():
-                print(f"  armadactl submit {output_dir}/armada-{k8s_name}-{step}.yaml")
+        _print_armada_submit_order(
+            output_path, output_dir, k8s_name,
+            ["setup-bucket", "convert", "plan", "pmtiles", "pmtiles-parts",
+             "pmtiles-overview", "hex", "repartition", "pmtiles-merge", "checksums"],
+            deferred=deferred)
         if config.armada_lookout_url:
             print(f"\nMonitor at: {config.armada_lookout_url}")
     else:
@@ -1759,8 +1812,10 @@ def generate_raster_workflow(
         steps.append("hex")
         if chunk_resolution:
             steps.append("merge")
-        for step in steps:
-            print(f"  armadactl submit {output_dir}/armada-{k8s_name}-{step}.yaml")
+        steps += ["render", "checksums"]
+        # Only the files that exist: a private bucket has no setup-bucket
+        # step, and a large hex step is written in batches (#373).
+        _print_armada_submit_order(output_path, output_dir, k8s_name, steps)
         if config.armada_lookout_url:
             print(f"\nMonitor at: {config.armada_lookout_url}")
     else:
