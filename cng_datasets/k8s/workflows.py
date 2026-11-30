@@ -2653,12 +2653,13 @@ wait_job {dataset_name}-merge {namespace} {step_timeout}
 echo "Starting {dataset_name} raster workflow..."
 
 # Step 0: Setup bucket (absent for a private bucket, #373)
+# Step lines stay unindented: tests and readers find steps by `^wait_job`.
 if [ -f /yamls/{dataset_name}-setup-bucket.yaml ]; then
-  echo "Step 0: Setting up bucket..."
-  kubectl apply -f /yamls/{dataset_name}-setup-bucket.yaml -n {namespace}
-  wait_job {dataset_name}-setup-bucket {namespace} 600
+echo "Step 0: Setting up bucket..."
+kubectl apply -f /yamls/{dataset_name}-setup-bucket.yaml -n {namespace}
+wait_job {dataset_name}-setup-bucket {namespace} 600
 else
-  echo "Step 0: Private bucket, no setup step"
+echo "Step 0: Private bucket, no setup step"
 fi
 {preprocess_steps}
 # Step {hex_step_num}: H3 hexagonal tiling
@@ -3661,14 +3662,15 @@ echo "Starting {dataset_name} workflow..."
 
 # Step 0: Setup bucket with public access and CORS (absent for a private
 # bucket, #373)
+# Step lines stay unindented: tests and readers find steps by `^wait_job`.
 if [ -f /yamls/{dataset_name}-setup-bucket.yaml ]; then
-  echo "Step 0: Setting up bucket..."
-  kubectl apply -f /yamls/{dataset_name}-setup-bucket.yaml -n {namespace}
+echo "Step 0: Setting up bucket..."
+kubectl apply -f /yamls/{dataset_name}-setup-bucket.yaml -n {namespace}
 
-  echo "Waiting for bucket setup to complete..."
-  wait_job {dataset_name}-setup-bucket {namespace} 600
+echo "Waiting for bucket setup to complete..."
+wait_job {dataset_name}-setup-bucket {namespace} 600
 else
-  echo "Step 0: Private bucket, no setup step"
+echo "Step 0: Private bucket, no setup step"
 fi
 
 # Step 1: Convert to optimized GeoParquet (needed by both pmtiles and hex jobs)
