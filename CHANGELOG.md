@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The Docker image is published for linux/arm64 as well as linux/amd64** (#374). Jobs on arm64 nodes, such as cirrus's GB10 nodes, no longer need to be pinned to amd64. Each platform is built on a native GitHub runner and pushed by digest, and a merge job tags one multi-platform index over the two, so every existing tag (`latest`, versions, `main-<sha>`) now resolves to the node's own architecture. The AWS CLI installer in the Dockerfile is chosen by `uname -m` rather than hardcoded to x86_64.
+
 ## [0.21.0] - 2026-11-27
 
 ### Added
