@@ -283,14 +283,15 @@ class TestWorkflowGeneration:
 
     @pytest.mark.timeout(5)
     def test_pmtiles_job_memory(self):
-        """Test that pmtiles job uses specified memory."""
+        """The pmtiles job takes pmtiles_memory, not hex_memory (#373)."""
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
                 dataset_name="test-ds",
                 source_url="https://s3-west.nrp-nautilus.io/public-test/fixtures/test-fixture.gpkg",
                 bucket="test-bucket",
                 output_dir=tmpdir,
-                hex_memory="16Gi"
+                hex_memory="2Gi",
+                pmtiles_memory="16Gi",
             )
             
             pmtiles_file = Path(tmpdir) / "test-ds-pmtiles.yaml"

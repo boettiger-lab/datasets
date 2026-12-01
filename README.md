@@ -176,6 +176,9 @@ Commands marked "used inside k8s pods" are called by the generated jobs — you 
 --resolution-by-area SPEC  Variable resolution by polygon area, e.g. '12:8,600:6,5'.
 --parent-resolutions STR   Comma-separated parent resolutions (default: "9,8,0").
 --hex-memory SIZE          Memory per hex pod (default: 8Gi).
+--hex-cpu N                CPU per hex pod, and DuckDB threads (default: 4).
+--plan-memory SIZE         Memory for the plan pod (default: 8Gi).
+--pmtiles-memory SIZE      Memory for the PMTiles pods (default: 8Gi).
 --cells-per-chunk N        Estimated H3 cells per hex chunk (default: 5,000,000).
 --chunk-size N             Fixed features per chunk instead of a plan (default 1000).
 --max-completions N        Maximum hex chunks (default: 200 on k8s; no cap with --backend armada).

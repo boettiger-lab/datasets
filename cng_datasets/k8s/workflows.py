@@ -917,6 +917,9 @@ def generate_dataset_workflow(
     hex_memory: str = "8Gi",
     convert_memory: Optional[str] = None,
     convert_storage: str = "50Gi",
+    hex_cpu: Union[int, str] = DEFAULT_HEX_CPU,
+    plan_memory: str = "8Gi",
+    pmtiles_memory: str = "8Gi",
     hex_retries: int = DEFAULT_HEX_RETRIES,
     max_failed_indexes: int = DEFAULT_MAX_FAILED_INDEXES,
     max_parallelism: int = 50,
@@ -984,6 +987,15 @@ def generate_dataset_workflow(
         convert_storage: Ephemeral storage for the convert pod (default 50Gi,
             the house per-pod norm). A remote .gdb is copied to the pod's /tmp
             before it is read, so a large one needs more (#373).
+        hex_cpu: CPU request/limit for each hex pod (default 4). A pod's
+            DuckDB uses that many threads. Small chunks may need only 1, and a
+            smaller request lets Armada place more pods (#373).
+        plan_memory: Memory for the plan pod (default 8Gi).
+        pmtiles_memory: Memory for the PMTiles pods, chunked or not (default
+            8Gi). Independent of hex_memory: tippecanoe's needs follow the
+            dataset's size and attributes, not the hex chunk, and inheriting
+            hex_memory meant right-sizing hex starved PMTiles hours later
+            (#373). Large builds size PMTiles with pmtiles_chunks.
         hex_retries: Per-index retry budget for the hex fan-out
             (backoffLimitPerIndex, default 2). A preemption is already ignored
             by the pod failure policy; this covers everything else that can end
@@ -1092,6 +1104,7 @@ def generate_dataset_workflow(
             "Give one.")
     if cells_per_chunk is not None and cells_per_chunk <= 0:
         raise ValueError(f"cells_per_chunk must be positive, got {cells_per_chunk}")
+    _cpu_quantity_to_workers(hex_cpu)  # a malformed or non-positive request fails here
     planned = requested_chunk_size is None
     if planned and cells_per_chunk is None:
         from ..vector.chunk_plan import DEFAULT_CELLS_PER_CHUNK
@@ -1172,14 +1185,14 @@ def generate_dataset_workflow(
                 f"{max_completions}, the per-Job completions guideline.")
         _generate_pmtiles_chunked_jobs(
             manager, k8s_name, bucket, output_path, chunks=pmtiles_chunks,
-            parallelism=min(pmtiles_chunks, max_parallelism), memory=hex_memory,
+            parallelism=min(pmtiles_chunks, max_parallelism), memory=pmtiles_memory,
             storage=pmtiles_storage, s3_dataset=dataset_name, config=config,
             h3_resolution=h3_resolution, max_zoom=pmtiles_max_zoom,
             split_zoom=pmtiles_split_zoom)
     else:
         if pmtiles_split_zoom is not None:
             raise ValueError("--pmtiles-split-zoom applies only with --pmtiles-chunks.")
-        _generate_pmtiles_job(manager, k8s_name, None, bucket, output_path, git_repo, memory=hex_memory, s3_dataset=dataset_name, config=config, h3_resolution=h3_resolution, max_zoom=pmtiles_max_zoom)
+        _generate_pmtiles_job(manager, k8s_name, None, bucket, output_path, git_repo, memory=pmtiles_memory, s3_dataset=dataset_name, config=config, h3_resolution=h3_resolution, max_zoom=pmtiles_max_zoom)
 
     print(f"  H3 resolution: {h3_resolution}")
     print(f"  Parent resolutions: {parent_resolutions}")
@@ -1189,11 +1202,11 @@ def generate_dataset_workflow(
         plan_url = _hex_plan_url(bucket, dataset_name)
         _generate_plan_job(manager, k8s_name, bucket, output_path, plan_url,
                            h3_resolution, resolution_by_area, cells_per_chunk,
-                           max_chunks=completions, memory=hex_memory,
+                           max_chunks=completions, memory=plan_memory,
                            s3_dataset=dataset_name, config=config)
 
     # Generate hex tiling job
-    _generate_hex_job(manager, k8s_name, bucket, output_path, git_repo, chunk_size, completions, parallelism, h3_resolution, parent_resolutions, id_column, hex_memory, intermediate_chunk_size, s3_dataset=dataset_name, hex_storage=hex_storage, config=config, resolution_by_area=resolution_by_area, hex_retries=hex_retries, max_failed_indexes=max_failed_indexes, plan_url=plan_url, polyfill=polyfill)
+    _generate_hex_job(manager, k8s_name, bucket, output_path, git_repo, chunk_size, completions, parallelism, h3_resolution, parent_resolutions, id_column, hex_memory, intermediate_chunk_size, s3_dataset=dataset_name, hex_storage=hex_storage, config=config, resolution_by_area=resolution_by_area, hex_retries=hex_retries, max_failed_indexes=max_failed_indexes, plan_url=plan_url, polyfill=polyfill, hex_cpu=hex_cpu)
 
     # Generate repartition job
     _generate_repartition_job(manager, k8s_name, bucket, output_path, git_repo, s3_dataset=dataset_name, repartition_storage=repartition_storage, repartition_memory=repartition_memory, config=config)
@@ -3242,7 +3255,7 @@ def _generate_plan_job(manager, dataset_name, bucket, output_path, plan_url,
     manager.save_job_yaml(job_spec, str(output_path / f"{dataset_name}-plan.yaml"))
 
 
-def _generate_hex_job(manager, dataset_name, bucket, output_path, git_repo, chunk_size, completions, parallelism, h3_resolution, parent_resolutions, id_column=None, hex_memory="8Gi", intermediate_chunk_size=10, s3_dataset=None, hex_storage="10Gi", config: ClusterConfig = None, resolution_by_area=None, hex_retries: int = DEFAULT_HEX_RETRIES, max_failed_indexes: int = DEFAULT_MAX_FAILED_INDEXES, plan_url: Optional[str] = None, polyfill: str = "centre"):
+def _generate_hex_job(manager, dataset_name, bucket, output_path, git_repo, chunk_size, completions, parallelism, h3_resolution, parent_resolutions, id_column=None, hex_memory="8Gi", intermediate_chunk_size=10, s3_dataset=None, hex_storage="10Gi", config: ClusterConfig = None, resolution_by_area=None, hex_retries: int = DEFAULT_HEX_RETRIES, max_failed_indexes: int = DEFAULT_MAX_FAILED_INDEXES, plan_url: Optional[str] = None, polyfill: str = "centre", hex_cpu="4"):
     """Generate H3 hex tiling job.
 
     Args:
@@ -3301,11 +3314,15 @@ def _generate_hex_job(manager, dataset_name, bucket, output_path, git_repo, chun
                 # feature spills to /tmp instead of being OOM-killed (#255).
                 # 85%, as for the raster hex step (#227); DuckDB's spelling (#217).
                 {"name": "DUCKDB_MEMORY_LIMIT", "value": _duckdb_memory_limit(hex_memory)},
+                # The cpu request, which sets DuckDB's thread count. NRP enforces
+                # no cpu quota, so without it DuckDB runs a thread per host core
+                # whatever the pod asked for (#339, #373).
+                {"name": "CNG_POD_CPU", "value": str(hex_cpu)},
             ],
             "command": ["bash", "-c", command_str],
             "resources": {
-                "requests": {"cpu": "4", "memory": hex_memory, "ephemeral-storage": hex_storage},
-                "limits": {"cpu": "4", "memory": hex_memory, "ephemeral-storage": hex_storage}
+                "requests": {"cpu": str(hex_cpu), "memory": hex_memory, "ephemeral-storage": hex_storage},
+                "limits": {"cpu": str(hex_cpu), "memory": hex_memory, "ephemeral-storage": hex_storage}
             }
         }]
     }

@@ -103,6 +103,8 @@ rclone copy catalog/<dataset>/stac/stac-collection.json nrp:<bucket>/
 |-----------|---------|----------------|
 | `--h3-resolution` | 10 | Lower (8, 6) for coarser data or very large features |
 | `--hex-memory` | 8Gi | Increase to 32Gi or 64Gi for large/complex geometries |
+| `--hex-cpu` | 4 | Lower to 1 when chunks are small: DuckDB uses one thread per core, and smaller pods pack more per node |
+| `--plan-memory`, `--pmtiles-memory` | 8Gi | Independent of `--hex-memory`. Raise `--pmtiles-memory` for many features or attributes, or split with `--pmtiles-chunks` |
 | `--max-completions` | 200 | Keep at 200 for datasets > 50K features |
 | `--max-parallelism` | 50 | Reduce if cluster is already busy |
 | `--parent-resolutions` | "9,8,0" | Almost never change this |

@@ -379,6 +379,9 @@ def main():
     workflow_parser.add_argument("--layer", help="Layer name for multi-layer datasets (e.g., GDB files)")
     workflow_parser.add_argument("--hex-memory", type=str, default="8Gi", help="Memory per hex job pod (default: 8Gi)")
     workflow_parser.add_argument("--convert-memory", type=str, default=None, help="Memory for the convert job pod (default: same as --hex-memory)")
+    workflow_parser.add_argument("--hex-cpu", type=str, default="4", help="CPU per hex pod (default: 4). DuckDB uses one thread per core; small chunks often need only 1, and a smaller request lets more pods fit")
+    workflow_parser.add_argument("--plan-memory", type=str, default="8Gi", help="Memory for the plan pod (default: 8Gi)")
+    workflow_parser.add_argument("--pmtiles-memory", type=str, default="8Gi", help="Memory for the PMTiles pods (default: 8Gi, independent of --hex-memory). Tippecanoe's needs follow the dataset, not the hex chunk")
     workflow_parser.add_argument("--convert-storage", type=str, default="50Gi", help="Ephemeral storage for the convert job pod (default: 50Gi). A remote .gdb is copied to the pod's /tmp first, so raise it for a large one")
     workflow_parser.add_argument("--max-parallelism", type=int, default=50, help="Maximum parallel hex jobs (default: 50)")
     workflow_parser.add_argument("--max-completions", type=int, default=None, help="Maximum hex job completions (default: 200 on k8s; none on --backend armada, where the plan decides and `armada-hex` writes the hex jobs after the plan step)")
@@ -1019,6 +1022,9 @@ def _dispatch(args):
             hex_memory=args.hex_memory,
             convert_memory=args.convert_memory,
             convert_storage=args.convert_storage,
+            hex_cpu=args.hex_cpu,
+            plan_memory=args.plan_memory,
+            pmtiles_memory=args.pmtiles_memory,
             max_parallelism=args.max_parallelism,
             max_completions=args.max_completions,
             chunk_size=args.chunk_size,
