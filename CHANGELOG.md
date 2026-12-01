@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Vector hex CPU, plan memory and PMTiles memory flags** (#373, items 12 and 13).
+  - `workflow --hex-cpu` (default 4, as before) sets the vector hex pod's CPU, which had no flag. Hex pods now carry `CNG_POD_CPU`, and their DuckDB uses one thread per requested core. Before, DuckDB counted the node's cores (48 on NRP), whatever the request. A probe of the regrid build's heaviest chunks ran in 1 CPU and 2Gi, and 4-CPU pods let Armada place a quarter as many.
+  - `--plan-memory` and `--pmtiles-memory` size the plan pod and the PMTiles pods (single or chunked, with the overview's `DUCKDB_MEMORY_LIMIT`). Both default to `--hex-memory`, as `--convert-memory` does, so existing builds keep their sizes. Passing them lets a right-sized `--hex-memory 2Gi` leave tippecanoe its 16Gi.
 - **Private buckets, node selectors and convert disk** (#373). Three more profile settings for builds off NRP:
   - `public_bucket` (default true). When false, no setup-bucket step is generated, kept in the ConfigMap or printed in the run order, and the orchestrators skip it. That step makes the bucket public-read, which would expose a private build's data, and a key scoped to one bucket cannot create buckets anyway.
   - `node_selector`, a map of node labels written as every pod's `nodeSelector`, e.g. `kubernetes.io/arch: amd64`. Off NRP the `gpu-avoid` label can be on every node, and some Armada servers match only a few labels.

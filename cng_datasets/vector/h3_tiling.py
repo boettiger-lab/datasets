@@ -8,6 +8,7 @@ support for chunked processing of large datasets.
 
 from typing import Optional, List, Dict, Tuple
 import duckdb
+import math
 import os
 from cng_datasets.storage.s3 import configure_s3_credentials
 from cng_datasets.duckdb_memory import to_duckdb_memory_limit
@@ -862,6 +863,14 @@ def setup_duckdb_connection(
 
     # Configure temp directory for spill-to-disk operations
     con.execute("SET temp_directory='/tmp'")
+
+    # One thread per requested core. In a pod DuckDB counts the node's cores
+    # (48 on NRP), so a 1-cpu hex pod ran 48 threads and sized its memory
+    # for them (#339, #373). CNG_POD_CPU is set by the generated manifests.
+    from ..h3_chunks import _cpu_request
+    cpus = _cpu_request()
+    if cpus:
+        con.execute(f"SET threads={max(1, math.ceil(cpus))}")
 
     # Enable large buffer size for complex geometries
     con.execute("SET arrow_large_buffer_size=true")
