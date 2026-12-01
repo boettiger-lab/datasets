@@ -7,6 +7,7 @@ count, `armada-hex` writes the hex jobs once the plan exists, and large steps
 are split into batch files.
 """
 
+import functools
 import json
 import sys
 from pathlib import Path
@@ -38,29 +39,30 @@ def _indexed_job(completions=2000):
 
 
 def _load(path):
-    return yaml.safe_load(Path(path).read_text())
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    return yaml.load(Path(path).read_text(), Loader=loader)
 
 
 class TestBatchFiles:
     def test_splits_into_numbered_batches_in_one_job_set(self, tmp_path):
         files = write_indexed_batches(_indexed_job(), tmp_path / "armada-x-hex", queue="q",
-                                      job_set_id="x-hex", indices=list(range(1201)),
-                                      batch_size=500)
+                                      job_set_id="x-hex", indices=list(range(23)),
+                                      batch_size=10)
         assert [Path(f).name for f in files] == [
             "armada-x-hex-0000.yaml", "armada-x-hex-0001.yaml", "armada-x-hex-0002.yaml"]
         specs = [_load(f) for f in files]
-        assert [len(s["jobs"]) for s in specs] == [500, 500, 201]
+        assert [len(s["jobs"]) for s in specs] == [10, 10, 3]
         assert {s["jobSetId"] for s in specs} == {"x-hex"}
         last = specs[-1]["jobs"][-1]["podSpec"]["containers"][0]["command"][-1]
-        assert last == "work --chunk 1200"
+        assert last == "work --chunk 22"
 
     def test_small_step_keeps_one_file_and_clears_stale_batches(self, tmp_path):
         write_indexed_batches(_indexed_job(), tmp_path / "armada-x-hex", queue="q",
-                              job_set_id="x-hex", indices=list(range(1201)), batch_size=500)
+                              job_set_id="x-hex", indices=list(range(23)), batch_size=10)
         (tmp_path / "armada-x-hex-parts.yaml").write_text("another step")
         files = write_indexed_batches(_indexed_job(), tmp_path / "armada-x-hex", queue="q",
-                                      job_set_id="x-hex", indices=list(range(10)),
-                                      batch_size=500)
+                                      job_set_id="x-hex", indices=list(range(4)),
+                                      batch_size=10)
         assert [Path(f).name for f in files] == ["armada-x-hex.yaml"]
         assert sorted(p.name for p in tmp_path.glob("armada-x-hex*.yaml")) == [
             "armada-x-hex-parts.yaml", "armada-x-hex.yaml"]
@@ -69,14 +71,17 @@ class TestBatchFiles:
         job = _indexed_job()
         job["spec"]["backoffLimitPerIndex"] = 2
         write_indexed_batches(job, tmp_path / "armada-x-hex", queue="q", job_set_id="x-hex",
-                              indices=list(range(1500)), batch_size=500)
+                              indices=list(range(25)), batch_size=10)
         assert capsys.readouterr().out.count("Dropping k8s Job-level retry") == 1
 
 
 class TestVectorOnArmada:
     @pytest.mark.timeout(30)
-    def test_fixed_chunks_past_200_are_batched(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 1201)
+    def test_fixed_chunks_are_batched(self, tmp_path, monkeypatch):
+        # Batches of 5 stand in for the default 500, to keep the test fast.
+        monkeypatch.setattr(wf, "convert_workflow_to_armada", functools.partial(
+            armada.convert_workflow_to_armada, batch_size=5))
+        monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 12)
         generate_dataset_workflow(dataset_name="big", source_url=FIXTURE_URL, bucket="b",
                                   output_dir=str(tmp_path), h3_resolution=10,
                                   chunk_size=1, backend="armada")
@@ -126,10 +131,10 @@ class TestArmadaHexFromPlan:
         return tmp_path / "armada-plan-ds-hex.json"
 
     def test_writes_exactly_the_planned_chunks(self, spec):
-        files = armada_hex_from_plan(str(spec), chunks=1201, batch_size=500)
-        assert len(files) == 3
-        assert sum(len(_load(f)["jobs"]) for f in files) == 1201
-        assert {_load(f)["queue"] for f in files} == {"geo-workflows"}
+        files = armada_hex_from_plan(str(spec), chunks=12, batch_size=5)
+        specs = [_load(f) for f in files]
+        assert [len(s["jobs"]) for s in specs] == [5, 5, 2]
+        assert {s["queue"] for s in specs} == {"geo-workflows"}
 
     def test_reads_the_plan_when_no_count_is_given(self, spec, monkeypatch):
         seen = {}

@@ -415,8 +415,15 @@ pods. A build with fixed `--chunk-size` writes its hex jobs at generation.
 
 Any step with more than 500 jobs is written as numbered batch files
 (`armada-<name>-hex-0000.yaml`, `-0001`, ...), all in one job set, so each file
-stays small enough to submit and commit. `armada-hex --batch-size` changes the
-size.
+stays small enough for the submit API and for git. `armada-hex --batch-size`
+changes the size. Batching is only about message size: submit every batch at
+once. Armada paces queued jobs by cluster capacity itself; on the regrid build
+it ran 8,650 queued hex jobs at 50–96 active pods with no failures.
+
+Armada counts CPU and memory but not the kubelet's pod slots. Many small pods
+can fill a node's `max-pods` (110 by default) and sit `Pending` with "Too many
+pods" while CPU and memory are free. That is a cluster setting, not something
+the generator can change; cirrus raised it to 250.
 
 ### How It Works
 
