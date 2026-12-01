@@ -918,8 +918,8 @@ def generate_dataset_workflow(
     convert_memory: Optional[str] = None,
     convert_storage: str = "50Gi",
     hex_cpu: Union[int, str] = DEFAULT_HEX_CPU,
-    plan_memory: Optional[str] = None,
-    pmtiles_memory: Optional[str] = None,
+    plan_memory: str = "8Gi",
+    pmtiles_memory: str = "8Gi",
     hex_retries: int = DEFAULT_HEX_RETRIES,
     max_failed_indexes: int = DEFAULT_MAX_FAILED_INDEXES,
     max_parallelism: int = 50,
@@ -990,11 +990,12 @@ def generate_dataset_workflow(
         hex_cpu: CPU request/limit for each hex pod (default 4). A pod's
             DuckDB uses that many threads. Small chunks may need only 1, and a
             smaller request lets Armada place more pods (#373).
-        plan_memory: Memory for the plan pod (default: same as hex_memory).
-        pmtiles_memory: Memory for the PMTiles pods, chunked or not (default:
-            same as hex_memory). Tippecanoe's needs follow the dataset's size
-            and attributes, not the hex chunk, so right-sizing hex_memory
-            should not starve it (#373).
+        plan_memory: Memory for the plan pod (default 8Gi).
+        pmtiles_memory: Memory for the PMTiles pods, chunked or not (default
+            8Gi). Independent of hex_memory: tippecanoe's needs follow the
+            dataset's size and attributes, not the hex chunk, and inheriting
+            hex_memory meant right-sizing hex starved PMTiles hours later
+            (#373). Large builds size PMTiles with pmtiles_chunks.
         hex_retries: Per-index retry budget for the hex fan-out
             (backoffLimitPerIndex, default 2). A preemption is already ignored
             by the pod failure policy; this covers everything else that can end
@@ -1184,14 +1185,14 @@ def generate_dataset_workflow(
                 f"{max_completions}, the per-Job completions guideline.")
         _generate_pmtiles_chunked_jobs(
             manager, k8s_name, bucket, output_path, chunks=pmtiles_chunks,
-            parallelism=min(pmtiles_chunks, max_parallelism), memory=pmtiles_memory or hex_memory,
+            parallelism=min(pmtiles_chunks, max_parallelism), memory=pmtiles_memory,
             storage=pmtiles_storage, s3_dataset=dataset_name, config=config,
             h3_resolution=h3_resolution, max_zoom=pmtiles_max_zoom,
             split_zoom=pmtiles_split_zoom)
     else:
         if pmtiles_split_zoom is not None:
             raise ValueError("--pmtiles-split-zoom applies only with --pmtiles-chunks.")
-        _generate_pmtiles_job(manager, k8s_name, None, bucket, output_path, git_repo, memory=pmtiles_memory or hex_memory, s3_dataset=dataset_name, config=config, h3_resolution=h3_resolution, max_zoom=pmtiles_max_zoom)
+        _generate_pmtiles_job(manager, k8s_name, None, bucket, output_path, git_repo, memory=pmtiles_memory, s3_dataset=dataset_name, config=config, h3_resolution=h3_resolution, max_zoom=pmtiles_max_zoom)
 
     print(f"  H3 resolution: {h3_resolution}")
     print(f"  Parent resolutions: {parent_resolutions}")
@@ -1201,7 +1202,7 @@ def generate_dataset_workflow(
         plan_url = _hex_plan_url(bucket, dataset_name)
         _generate_plan_job(manager, k8s_name, bucket, output_path, plan_url,
                            h3_resolution, resolution_by_area, cells_per_chunk,
-                           max_chunks=completions, memory=plan_memory or hex_memory,
+                           max_chunks=completions, memory=plan_memory,
                            s3_dataset=dataset_name, config=config)
 
     # Generate hex tiling job

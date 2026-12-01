@@ -28,14 +28,15 @@ def _count(monkeypatch):
 
 
 @pytest.mark.timeout(10)
-def test_defaults_are_unchanged(tmp_path):
+def test_plan_and_pmtiles_do_not_inherit_hex_memory(tmp_path):
     generate_dataset_workflow(dataset_name="hex-ds", source_url=FIXTURE_URL, bucket="b",
                               output_dir=str(tmp_path), h3_resolution=10, hex_memory="12Gi")
     hexc = _container(tmp_path / "hex-ds-hex.yaml")
     assert hexc["resources"]["requests"]["cpu"] == "4"
     assert _env(hexc)["CNG_POD_CPU"] == "4"
+    assert hexc["resources"]["requests"]["memory"] == "12Gi"
     for step in ("plan", "pmtiles"):
-        assert _container(tmp_path / f"hex-ds-{step}.yaml")["resources"]["requests"]["memory"] == "12Gi"
+        assert _container(tmp_path / f"hex-ds-{step}.yaml")["resources"]["requests"]["memory"] == "8Gi"
 
 
 @pytest.mark.timeout(10)
