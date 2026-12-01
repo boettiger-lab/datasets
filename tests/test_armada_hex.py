@@ -111,19 +111,19 @@ class TestVectorOnArmada:
     @pytest.mark.timeout(30)
     def test_k8s_keeps_the_200_cap(self, tmp_path, monkeypatch):
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 1_000_000)
-        generate_dataset_workflow(dataset_name="k", source_url=FIXTURE_URL, bucket="b",
+        generate_dataset_workflow(dataset_name="k8s-ds", source_url=FIXTURE_URL, bucket="b",
                                   output_dir=str(tmp_path), h3_resolution=10)
-        assert _load(tmp_path / "k-hex.yaml")["spec"]["completions"] == 200
+        assert _load(tmp_path / "k8s-ds-hex.yaml")["spec"]["completions"] == 200
 
 
 class TestArmadaHexFromPlan:
     @pytest.fixture
     def spec(self, tmp_path, monkeypatch):
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
-        generate_dataset_workflow(dataset_name="p", source_url=FIXTURE_URL, bucket="b",
+        generate_dataset_workflow(dataset_name="plan-ds", source_url=FIXTURE_URL, bucket="b",
                                   output_dir=str(tmp_path), h3_resolution=10,
                                   backend="armada")
-        return tmp_path / "armada-p-hex.json"
+        return tmp_path / "armada-plan-ds-hex.json"
 
     def test_writes_exactly_the_planned_chunks(self, spec):
         files = armada_hex_from_plan(str(spec), chunks=1201, batch_size=500)
@@ -141,7 +141,7 @@ class TestArmadaHexFromPlan:
         monkeypatch.setattr(armada, "_plan_chunk_count", fake_count)
         files = armada_hex_from_plan(str(spec))
         assert [len(_load(f)["jobs"]) for f in files] == [7]
-        assert seen == {"url": "s3://b/p/_hex_plan.parquet",
+        assert seen == {"url": "s3://b/plan-ds/_hex_plan.parquet",
                         "endpoint": "s3-west.nrp-nautilus.io"}
 
     def test_refuses_more_chunks_than_the_bound(self, spec):
@@ -154,7 +154,7 @@ class TestArmadaHexFromPlan:
                                           "--chunks", "3"])
         cli.main()
         assert "armadactl submit" in capsys.readouterr().out
-        assert len(_load(spec.parent / "armada-p-hex.yaml")["jobs"]) == 3
+        assert len(_load(spec.parent / "armada-plan-ds-hex.yaml")["jobs"]) == 3
 
 
 def test_plan_chunk_count_reads_a_parquet(tmp_path, monkeypatch):
@@ -170,9 +170,9 @@ def test_raster_submit_order_lists_only_existing_files(tmp_path, monkeypatch, ca
     monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
     profile = tmp_path / "p.yaml"
     profile.write_text("public_bucket: false\n")
-    wf.generate_raster_workflow(dataset_name="r", source_urls="https://example.com/x.tif",
+    wf.generate_raster_workflow(dataset_name="ras-ds", source_urls="https://example.com/x.tif",
                                 bucket="b", output_dir=str(tmp_path / "out"),
                                 backend="armada", profile=str(profile))
     order = capsys.readouterr().out.split("To run")[-1]
     assert "setup-bucket" not in order
-    assert "armada-r-hex.yaml" in order
+    assert "armada-ras-ds-hex.yaml" in order
