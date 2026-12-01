@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-01
+
 ### Added
 - **Vector hex CPU, plan memory and PMTiles memory flags** (#373, items 12 and 13).
   - `workflow --hex-cpu` (default 4, as before) sets the vector hex pod's CPU, which had no flag. Hex pods now carry `CNG_POD_CPU`, and their DuckDB uses one thread per requested core. Before, DuckDB counted the node's cores (48 on NRP), whatever the request. A probe of the regrid build's heaviest chunks ran in 1 CPU and 2Gi, and 4-CPU pods let Armada place a quarter as many.
@@ -477,6 +479,7 @@ First release published to PyPI (`pip install cng-datasets`) via trusted publish
 - Resolution override behavior with helpful messages
 - Memory efficiency for large polygon processing
 
+[0.22.0]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.0
 [0.21.0]: https://github.com/boettiger-lab/datasets/releases/tag/v0.21.0
 [0.20.0]: https://github.com/boettiger-lab/datasets/releases/tag/v0.20.0
 [0.19.0]: https://github.com/boettiger-lab/datasets/releases/tag/v0.19.0
