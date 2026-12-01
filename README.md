@@ -178,7 +178,7 @@ Commands marked "used inside k8s pods" are called by the generated jobs — you 
 --hex-memory SIZE          Memory per hex pod (default: 8Gi).
 --cells-per-chunk N        Estimated H3 cells per hex chunk (default: 5,000,000).
 --chunk-size N             Fixed features per chunk instead of a plan (default 1000).
---max-completions N        Maximum hex chunks, max 200 (default: 200).
+--max-completions N        Maximum hex chunks (default: 200 on k8s; no cap with --backend armada).
 --max-parallelism N        Max concurrent pods (default: 50).
 --id-column COL            ID column name (auto-detected if omitted).
 --output-dir DIR           Directory for generated YAML files.

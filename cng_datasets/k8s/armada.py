@@ -7,10 +7,19 @@ See: https://nrp.ai/documentation/userdocs/running/scheduling/
 """
 
 import copy
+import json
+import os
 import re
 import yaml
 from typing import Dict, Any, List, Optional
 from pathlib import Path
+
+
+# Jobs per Armada submission file. Each job carries a full pod spec, so one
+# file per completion index grows past what one `armadactl submit` takes and
+# what is reasonable to commit: 13,000 hex jobs made a 21 MB file (#373).
+# Batches of this many share the step's job set, so they monitor as one.
+ARMADA_BATCH_SIZE = 500
 
 
 # Armada priority classes available on NRP, keyed by the shorthand accepted
@@ -177,6 +186,7 @@ def k8s_indexed_job_to_armada(
     priority_class: Optional[str] = None,
     indices: Optional[List[int]] = None,
     requeues_preempted: bool = False,
+    warn: bool = True,
 ) -> Dict[str, Any]:
     """
     Convert a k8s Indexed Job to multiple Armada jobs.
@@ -198,6 +208,8 @@ def k8s_indexed_job_to_armada(
             rescheduled, so re-running the handful of units that failed is a
             normal pipeline stage rather than an exception (issue #183).
         requeues_preempted: As for k8s_job_to_armada.
+        warn: Print the dropped-retry warning. Off for all but the first of a
+            step's batch files, so it is printed once.
 
     Returns:
         Armada submission dict with one job per expanded completion index
@@ -205,7 +217,8 @@ def k8s_indexed_job_to_armada(
     priority_class = resolve_armada_priority_class(priority_class)
     if priority_class is None:
         priority_class = _map_priority_class(job_spec)
-    _warn_dropped_retry_settings(job_spec, priority_class, requeues_preempted)
+    if warn:
+        _warn_dropped_retry_settings(job_spec, priority_class, requeues_preempted)
 
     completions = job_spec["spec"]["completions"]
     namespace = job_spec["metadata"].get("namespace", queue)
@@ -306,6 +319,55 @@ def _oversized_containers(job_spec: Dict[str, Any], max_cpu: Optional[str],
     return over
 
 
+_BATCH_SUFFIX = re.compile(r"-\d{4}$")
+
+
+def _remove_step_files(stem: Path) -> None:
+    """Delete ``<stem>.yaml`` and its ``<stem>-NNNN.yaml`` batches."""
+    for f in stem.parent.glob(f"{stem.name}*.yaml"):
+        rest = f.stem[len(stem.name):]
+        if rest == "" or _BATCH_SUFFIX.fullmatch(rest):
+            f.unlink()
+
+
+def write_indexed_batches(
+    job_spec: Dict[str, Any],
+    stem: Path,
+    queue: str,
+    job_set_id: str,
+    indices: List[int],
+    priority_class: Optional[str] = None,
+    requeues_preempted: bool = False,
+    batch_size: int = ARMADA_BATCH_SIZE,
+) -> List[str]:
+    """Write an indexed Job's Armada jobs for *indices*, in batch files.
+
+    Up to *batch_size* indices go in ``<stem>.yaml``; more are split into
+    ``<stem>-0000.yaml``, ``<stem>-0001.yaml``, ... of *batch_size* each, all in
+    one job set (#373). Files from an earlier run of the same step are removed
+    first, so a smaller rerun leaves no stale batch behind.
+    """
+    if batch_size < 1:
+        raise ValueError(f"batch_size must be at least 1, got {batch_size}")
+    _remove_step_files(stem)
+    if len(indices) <= batch_size:
+        batches = [(stem.with_name(f"{stem.name}.yaml"), indices)]
+    else:
+        batches = [
+            (stem.with_name(f"{stem.name}-{k:04d}.yaml"), indices[start:start + batch_size])
+            for k, start in enumerate(range(0, len(indices), batch_size))
+        ]
+    written = []
+    for n, (path, batch) in enumerate(batches):
+        spec = k8s_indexed_job_to_armada(
+            job_spec, queue=queue, job_set_id=job_set_id,
+            priority_class=priority_class, indices=batch,
+            requeues_preempted=requeues_preempted, warn=(n == 0))
+        save_armada_yaml(spec, str(path))
+        written.append(str(path))
+    return written
+
+
 def convert_workflow_to_armada(
     k8s_yaml_dir: str,
     dataset_name: str,
@@ -315,6 +377,8 @@ def convert_workflow_to_armada(
     max_cpu: Optional[str] = None,
     max_memory: Optional[str] = None,
     requeues_preempted: bool = False,
+    batch_size: int = ARMADA_BATCH_SIZE,
+    defer_steps: Optional[set] = None,
 ) -> List[str]:
     """
     Convert a directory of k8s Job YAMLs to Armada submission YAMLs.
@@ -340,6 +404,12 @@ def convert_workflow_to_armada(
             does not catch it (#183). None skips the check.
         requeues_preempted: Whether the Armada server requeues a preempted
             job (the profile's armada_requeues_preempted). NRP's does not.
+        batch_size: Most Armada jobs per file. An indexed Job with more
+            completions is written as numbered batch files (#373).
+        defer_steps: Steps to leave unwritten, e.g. {"hex"} for a planned
+            vector build, whose chunk count is known only after its plan step
+            runs; ``armada_hex_from_plan`` writes those later. They are still
+            checked against max_cpu and max_memory here.
 
     Returns:
         List of generated Armada YAML file paths
@@ -391,14 +461,17 @@ def convert_workflow_to_armada(
         # Check if this is an indexed job
         is_indexed = job_spec.get("spec", {}).get("completionMode") == "Indexed"
 
+        stem = out_path / f"armada-{yaml_file.stem}"
+        if defer_steps and step in defer_steps:
+            _remove_step_files(stem)
+            continue
         if is_indexed:
-            armada_spec = k8s_indexed_job_to_armada(
-                job_spec,
-                queue=queue,
-                job_set_id=job_set_id,
+            generated += write_indexed_batches(
+                job_spec, stem, queue=queue, job_set_id=job_set_id,
+                indices=list(range(job_spec["spec"]["completions"])),
                 priority_class=priority_class,
-                requeues_preempted=requeues_preempted,
-            )
+                requeues_preempted=requeues_preempted, batch_size=batch_size)
+            continue
         else:
             armada_spec = k8s_job_to_armada(
                 job_spec,
@@ -413,3 +486,67 @@ def convert_workflow_to_armada(
         generated.append(str(out_file))
 
     return generated
+
+
+def _plan_chunk_count(plan_url: str, endpoint: str, https: bool = True) -> int:
+    """Rows in a chunk plan, read from where the workflow was generated.
+
+    Uses the store's public endpoint, signed with ``AWS_ACCESS_KEY_ID`` /
+    ``AWS_SECRET_ACCESS_KEY`` when they are set (a private bucket), and
+    anonymously otherwise.
+    """
+    import duckdb
+    con = duckdb.connect()
+    con.execute("INSTALL httpfs")
+    con.execute("LOAD httpfs")
+    key = os.environ.get("AWS_ACCESS_KEY_ID", "")
+    secret = os.environ.get("AWS_SECRET_ACCESS_KEY", "")
+    def q(value: str) -> str:
+        return "'" + value.replace("'", "''") + "'"
+    con.execute(
+        f"CREATE OR REPLACE SECRET plan_s3 (TYPE S3, KEY_ID {q(key)}, SECRET {q(secret)}, "
+        f"ENDPOINT {q(endpoint)}, USE_SSL {q('true' if https else 'false')}, "
+        f"URL_STYLE 'path', REGION 'us-east-1')")
+    return con.execute(f"SELECT count(*) FROM read_parquet({q(plan_url)})").fetchone()[0]
+
+
+def armada_hex_from_plan(
+    spec_path: str,
+    chunks: Optional[int] = None,
+    batch_size: Optional[int] = None,
+) -> List[str]:
+    """Write a planned vector build's Armada hex jobs once its plan exists.
+
+    The hex chunk count of a planned build is decided by its plan step, after
+    convert. On k8s the orchestrator sizes the hex Job to the plan; Armada files
+    are written ahead of time, so `workflow --backend armada` defers the hex
+    step and writes *spec_path* (``armada-<name>-hex.json``) instead (#373).
+    Run this after the plan step: it reads the plan's chunk count, or takes
+    *chunks* (the "Chunks:" line of the plan job's log), and writes exactly that
+    many hex jobs in batch files.
+
+    Returns:
+        The Armada files written, in submit order.
+    """
+    spec_file = Path(spec_path)
+    spec = json.loads(spec_file.read_text())
+    out_dir = spec_file.parent
+    with open(out_dir / spec["k8s_yaml"]) as f:
+        job_spec = yaml.safe_load(f)
+    bound = job_spec["spec"]["completions"]
+    if chunks is None:
+        chunks = _plan_chunk_count(spec["plan_url"], spec["s3_public_endpoint"])
+        print(f"Plan {spec['plan_url']}: {chunks:,} chunks")
+    if chunks < 1:
+        raise ValueError(f"the plan has {chunks} chunks; nothing to submit")
+    if chunks > bound:
+        raise ValueError(
+            f"{chunks:,} chunks is past the hex Job's {bound:,} completions, the "
+            f"bound its plan step was given; the plan and this workflow disagree. "
+            f"Regenerate the workflow and rerun its plan step.")
+    return write_indexed_batches(
+        job_spec, out_dir / f"armada-{Path(spec['k8s_yaml']).stem}",
+        queue=spec["queue"], job_set_id=spec["job_set_id"],
+        indices=list(range(chunks)), priority_class=spec.get("priority_class"),
+        requeues_preempted=spec.get("requeues_preempted", False),
+        batch_size=batch_size or spec.get("batch_size", ARMADA_BATCH_SIZE))
