@@ -1360,7 +1360,7 @@ def process_parquet_input(
         print(f"  Compression: {compression} level {compression_level}")
         print(f"  Row group size: {row_group_size:,}")
 
-    con = duckdb.connect(':memory:')
+    con = duckdb.connect(':memory:')  # s3-secret: duckdb_readable configures it for an s3:// source
     con.install_extension("spatial")
     con.load_extension("spatial")
     con.execute("SET geometry_always_xy = true")  # (lon, lat) throughout (#280)
@@ -1626,7 +1626,7 @@ def process_csv_input(
     print(f"Processing CSV point file: {source_url}")
     print(f"                Output to: {destination}")
 
-    con = duckdb.connect(':memory:')
+    con = duckdb.connect(':memory:')  # s3-secret: duckdb_readable configures it for an s3:// source
     con.install_extension("spatial")
     con.load_extension("spatial")
     con.execute("SET geometry_always_xy = true")  # (lon, lat) throughout (#280)

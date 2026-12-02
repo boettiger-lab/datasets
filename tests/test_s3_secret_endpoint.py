@@ -110,7 +110,7 @@ def test_parquet_s3_source_read_from_job_endpoint(fake_s3, tmp_path, spatial_ord
     out = tmp_path / "out.parquet"
     ctp.process_parquet_input("s3://b/raw/src.parquet", str(out),
                               progress=False, spatial_order=spatial_order)
-    assert duckdb.sql(f"SELECT count(*) FROM '{out}'").fetchone()[0] == 7
+    assert duckdb.connect().execute(f"SELECT count(*) FROM '{out}'").fetchone()[0] == 7
     _assert_all_reads_local(fake_s3, "/b/raw/src.parquet")
 
 
@@ -121,7 +121,7 @@ def test_csv_s3_source_read_from_job_endpoint(fake_s3, tmp_path):
     ).encode()
     out = tmp_path / "out.parquet"
     ctp.process_csv_input("s3://b/raw/pts.csv", str(out), progress=False)
-    assert duckdb.sql(f"SELECT count(*) FROM '{out}'").fetchone()[0] == 5
+    assert duckdb.connect().execute(f"SELECT count(*) FROM '{out}'").fetchone()[0] == 5
     _assert_all_reads_local(fake_s3, "/b/raw/pts.csv")
 
 
