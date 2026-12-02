@@ -842,7 +842,7 @@ def setup_duckdb_connection(
     if extensions is None:
         extensions = ["spatial"]
 
-    con = duckdb.connect()
+    con = duckdb.connect()  # s3-secret: each caller that reads s3:// calls configure_s3_credentials
 
     # Install and load extensions
     for ext in extensions:
@@ -980,7 +980,7 @@ class H3VectorProcessor:
             os.environ.get("CNG_MAX_CELLS_PER_FEATURE", _DEFAULT_MAX_CELLS_PER_FEATURE)
         )
 
-        self.con = setup_duckdb_connection()
+        self.con = setup_duckdb_connection()  # s3-secret: _configure_credentials, next line
         self._configure_credentials()
 
     def _configure_credentials(self):

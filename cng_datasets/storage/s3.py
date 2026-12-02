@@ -26,9 +26,30 @@ CORS_EXPOSE_HEADERS = [
 ]
 
 
+# The endpoint configure_s3_credentials uses when AWS_S3_ENDPOINT is unset.
+DEFAULT_S3_ENDPOINT = "s3-west.nrp-nautilus.io"
+
+
+def s3_endpoint() -> str:
+    """The S3 endpoint the job's credentials belong to.
+
+    ``AWS_S3_ENDPOINT``, or NRP's public endpoint when it is unset or empty.
+    Never empty: DuckDB reads an empty ENDPOINT as AWS's, which would send
+    the job's key to a provider it does not belong to (#384).
+    """
+    endpoint = (os.getenv("AWS_S3_ENDPOINT") or "").strip()
+    return endpoint or DEFAULT_S3_ENDPOINT
+
+
 def configure_s3_credentials(con) -> None:
     """
     Configure S3 credentials for DuckDB using environment variables.
+
+    Every DuckDB connection that reads or writes ``s3://`` must call this.
+    A connection without its own S3 secret falls back to DuckDB's defaults,
+    which take ``AWS_ACCESS_KEY_ID`` from the environment and send it to
+    AWS (#384). ``tests/test_s3_secret_endpoint.py`` checks every
+    ``duckdb.connect`` in the package for this.
 
     Args:
         con: DuckDB connection to configure
@@ -42,7 +63,7 @@ def configure_s3_credentials(con) -> None:
 
     key = os.getenv("AWS_ACCESS_KEY_ID", "")
     secret = os.getenv("AWS_SECRET_ACCESS_KEY", "")
-    endpoint = os.getenv("AWS_S3_ENDPOINT", "s3-west.nrp-nautilus.io")
+    endpoint = s3_endpoint()
     region = os.getenv("AWS_REGION", "us-east-1")
     use_ssl = os.getenv("AWS_HTTPS", "TRUE")
     url_style = os.getenv("AWS_VIRTUAL_HOSTING", "FALSE")

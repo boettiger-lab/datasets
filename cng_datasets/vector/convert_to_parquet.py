@@ -714,7 +714,7 @@ def st_read_sql(source: str, layer: Optional[str] = None) -> str:
     print(f"  Source repeats column names; renaming {', '.join(changes)}")
     aliased = f"{plain} AS _src({', '.join(_quote_ident(n) for n in renamed)})"
 
-    con = duckdb.connect(':memory:')
+    con = duckdb.connect(':memory:')  # s3-secret: reads only through ST_Read, i.e. GDAL /vsis3/ (AWS_S3_ENDPOINT)
     try:
         con.load_extension("spatial")
         cols = con.execute(f"DESCRIBE SELECT * FROM {aliased}").fetchall()
@@ -749,7 +749,7 @@ def get_geometry_column(source_url: str, layer: Optional[str] = None, verbose: b
         Tuple of (column_name, is_wkb_blob) where is_wkb_blob is True when
         the column is typed BLOB and needs ST_GeomFromWKB() casting.
     """
-    con = duckdb.connect(':memory:')
+    con = duckdb.connect(':memory:')  # s3-secret: reads only through ST_Read, i.e. GDAL /vsis3/ (AWS_S3_ENDPOINT)
     con.install_extension("spatial")
     con.load_extension("spatial")
     con.execute("SET geometry_always_xy = true")  # (lon, lat) throughout (#280)
@@ -815,7 +815,7 @@ def check_id_column(source_url: str, layer: Optional[str] = None, id_column: Opt
         (needs_id, id_column_name) tuple where needs_id=True means the caller
         should call add_id_column_query() to prepend the synthetic ID.
     """
-    con = duckdb.connect(':memory:')
+    con = duckdb.connect(':memory:')  # s3-secret: reads only through ST_Read, i.e. GDAL /vsis3/ (AWS_S3_ENDPOINT)
     con.install_extension("spatial")
     con.load_extension("spatial")
     con.execute("SET geometry_always_xy = true")  # (lon, lat) throughout (#280)
@@ -891,7 +891,7 @@ def get_string_columns(source_url: str, layer: Optional[str] = None,
         Names of the VARCHAR columns; empty list if detection fails (trimming is
         an opt-in convenience, so a failed probe must not fail the conversion).
     """
-    con = duckdb.connect(':memory:')
+    con = duckdb.connect(':memory:')  # s3-secret: reads only through ST_Read, i.e. GDAL /vsis3/ (AWS_S3_ENDPOINT)
     con.install_extension("spatial")
     con.load_extension("spatial")
     con.execute("SET geometry_always_xy = true")  # (lon, lat) throughout (#280)
@@ -1791,6 +1791,12 @@ def write_with_duckdb(query: str, output_path: str,
 
     # Enable large buffer size for complex geometries (Total buffer > 2GB)
     con.execute("SET arrow_large_buffer_size=true")
+
+    # A query over s3:// needs this connection's own S3 secret. Without one,
+    # DuckDB's httpfs signs the request with AWS_ACCESS_KEY_ID from the
+    # environment and sends it to AWS, not to AWS_S3_ENDPOINT (#384).
+    if "s3://" in query:
+        configure_s3_credentials(con)
 
     # The Hilbert sort (issue #276) holds the whole dataset, so cap DuckDB at the
     # pod's budget and let it spill rather than be OOM-killed.
