@@ -410,7 +410,7 @@ def _worker_con():
     """
     global _BOUNDARY_CON
     if _BOUNDARY_CON is None:
-        con = duckdb.connect(':memory:')
+        con = duckdb.connect(':memory:')  # s3-secret: builds cell boundaries, reads nothing remote
         # spatial as well as h3: the worker builds its own chunk's cell
         # boundaries and writes them through GDAL, so it needs the geometry
         # functions and the GDAL copy format (issue #173).

@@ -496,6 +496,10 @@ def _plan_chunk_count(plan_url: str, endpoint: str, https: bool = True) -> int:
     anonymously otherwise.
     """
     import duckdb
+    if not (endpoint or "").strip():
+        # DuckDB reads an empty ENDPOINT as AWS's, and would offer the key
+        # there (#384). Fail closed instead.
+        raise ValueError("No S3 endpoint to read the chunk plan from")
     con = duckdb.connect()
     con.execute("INSTALL httpfs")
     con.execute("LOAD httpfs")
