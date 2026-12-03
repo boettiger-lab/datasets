@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-03
+
 ### Fixed
 - **S3 credentials only go to the endpoint they belong to** (#384). In 0.22.0, converting an `s3://` parquet or CSV source failed with `403 InvalidAccessKeyId` from Amazon: the job's NRP key was sent to AWS. Since #373 such sources stay `s3://`, and the connection that writes the output had no S3 secret of its own, so DuckDB signed the read with `AWS_ACCESS_KEY_ID` from the environment and sent it to its default endpoint. That connection now gets the job's endpoint-bound secret. `configure_s3_credentials` never writes an empty `ENDPOINT`, which DuckDB also reads as AWS's, and the Armada plan read refuses an empty endpoint. A test now requires every `duckdb.connect` in the package to bind its S3 secret to an endpoint, or to say why it needs none.
 
@@ -482,6 +484,7 @@ First release published to PyPI (`pip install cng-datasets`) via trusted publish
 - Resolution override behavior with helpful messages
 - Memory efficiency for large polygon processing
 
+[0.22.1]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.1
 [0.22.0]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.0
 [0.21.0]: https://github.com/boettiger-lab/datasets/releases/tag/v0.21.0
 [0.20.0]: https://github.com/boettiger-lab/datasets/releases/tag/v0.20.0
