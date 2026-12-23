@@ -292,8 +292,11 @@ class TestPrivateBucket:
         configmap = yaml.safe_load((out / "configmap.yaml").read_text())
         assert not any("setup-bucket" in k for k in configmap["data"])
         # The orchestrator skips the step when the ConfigMap lacks it.
-        workflow = (out / "workflow.yaml").read_text()
-        assert "if [ -f /yamls/priv-setup-bucket.yaml ]" in workflow
+        # Read the script from the parsed YAML: the raw file folds long lines
+        # wherever PyYAML chooses.
+        workflow = yaml.safe_load((out / "workflow.yaml").read_text())
+        script = workflow["spec"]["template"]["spec"]["containers"][0]["args"][0]
+        assert "if [ -f /yamls/priv-setup-bucket.yaml ]" in script
 
     @pytest.mark.timeout(60)
     def test_raster_private_bucket(self, tmp_path, monkeypatch):
@@ -305,7 +308,8 @@ class TestPrivateBucket:
                                  profile=_profile(tmp_path, public_bucket="false"))
         out = tmp_path / "out"
         assert not (out / "rpriv-setup-bucket.yaml").exists()
-        assert "if [ -f /yamls/rpriv-setup-bucket.yaml ]" in (out / "workflow.yaml").read_text()
+        workflow = yaml.safe_load((out / "workflow.yaml").read_text())
+        assert "if [ -f /yamls/rpriv-setup-bucket.yaml ]" in workflow["spec"]["template"]["spec"]["containers"][0]["args"][0]
 
 
 class TestNodeSelector:

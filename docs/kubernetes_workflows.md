@@ -98,7 +98,7 @@ Jobs run in the `geo-workflows` namespace unless `--namespace` or a profile says
 ### 2. Run the workflow
 
 ```bash
-# One-time setup per namespace
+# Once per namespace, and again after upgrading cng-datasets
 kubectl apply -f my-dataset/workflow-rbac.yaml
 
 # Apply the step manifests and start the orchestrator (safe to re-run)
