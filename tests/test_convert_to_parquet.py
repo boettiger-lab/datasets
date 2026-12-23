@@ -2390,10 +2390,13 @@ class TestSpatialOrder:
         assert sorted(f for _, f in ids[0]) == list(range(1, 2001))
 
     def test_ids_do_not_depend_on_source_order_ogr(self, tmp_path):
-        """The ST_Read path breaks ties the same way (issue #396)."""
+        """The ST_Read path breaks ties the same way (issue #396). OGR's FID
+        is a column of the row, and GeoJSON numbers features by position
+        unless they carry an id, so each feature carries one: the two files
+        then hold the same rows in opposite orders."""
         ids = []
         for name, points in [("fwd", self.TIED), ("rev", self.TIED[::-1])]:
-            features = [{"type": "Feature", "properties": {"src": i},
+            features = [{"type": "Feature", "id": i, "properties": {"src": i},
                          "geometry": {"type": "Point", "coordinates": list(xy)}}
                         for i, xy in points]
             path, out = tmp_path / f"{name}.geojson", str(tmp_path / f"{name}.parquet")
