@@ -2970,6 +2970,74 @@ class TestOrchestratorStopsOnFailedStep:
         self._check(script, ["setup-bucket", "hex", "checksums"])
 
 
+class TestConfigMapOwnedByOrchestrator:
+    """Issue #390: the `<name>-yamls` ConfigMap had no owner, so nothing ever
+    deleted it. The orchestrator now makes its own Job the owner, and the Job's
+    TTL deletes both."""
+
+    @staticmethod
+    def _generate(kind, tmpdir, mocker):
+        if kind == "vector":
+            mocker.patch('cng_datasets.k8s.workflows._count_source_features', return_value=5000)
+            generate_dataset_workflow(dataset_name="own/ds", source_urls="https://example.com/x.gdb",
+                                      bucket="b", output_dir=tmpdir, h3_resolution=8)
+        else:
+            generate_raster_workflow(dataset_name="own/ds", source_urls="https://example.com/x.tif",
+                                     bucket="b", output_dir=tmpdir)
+        wf = yaml.safe_load((Path(tmpdir) / "workflow.yaml").read_text())
+        rbac = list(yaml.safe_load_all((Path(tmpdir) / "workflow-rbac.yaml").read_text()))
+        return wf["spec"]["template"]["spec"]["containers"][0]["args"][0], rbac
+
+    @pytest.mark.timeout(10)
+    @pytest.mark.parametrize("kind", ["vector", "raster"])
+    def test_orchestrator_owns_its_configmap_before_any_step(self, kind, mocker):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            script, rbac = self._generate(kind, tmpdir, mocker)
+        call = "own_configmap own-ds-yamls geo-workflows own-ds-workflow"
+        assert call in script
+        assert script.index(call) < script.index("kubectl apply -f /yamls/")
+        # The ConfigMap goes with the Job, so only the helper's warning names a delete
+        assert script.count("kubectl delete configmap") == 1
+        role = next(d for d in rbac if d["kind"] == "Role")
+        assert {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["patch"]} in role["rules"]
+
+    @staticmethod
+    def _run_helper(tmp_path, patch_exit):
+        """Run own_configmap with a stub kubectl that logs its arguments."""
+        import subprocess
+        from cng_datasets.k8s.workflows import _OWN_CONFIGMAP_SH
+        log = tmp_path / "calls"
+        stub = tmp_path / "kubectl"
+        stub.write_text(
+            "#!/bin/bash\n"
+            f'printf "%s\\0" "$@" >> {log}; printf "\\n" >> {log}\n'
+            'if [ "$1" = get ]; then echo -n 1234-uid; exit 0; fi\n'
+            f"exit {patch_exit}\n")
+        stub.chmod(0o755)
+        out = subprocess.run(
+            ["bash", "-c", "set -e\n" + _OWN_CONFIGMAP_SH + "\nown_configmap cm-yamls ns cm-workflow\necho after"],
+            env={"PATH": f"{tmp_path}:/usr/bin:/bin"}, capture_output=True, text=True, check=True)
+        calls = [c.strip("\0").split("\0") for c in log.read_text().splitlines() if c]
+        return out.stdout, calls
+
+    def test_helper_patches_the_owner_reference(self, tmp_path):
+        import json
+        stdout, calls = self._run_helper(tmp_path, 0)
+        assert calls[0][:3] == ["get", "job", "cm-workflow"]
+        patch = calls[1]
+        assert patch[:3] == ["patch", "configmap", "cm-yamls"]
+        body = json.loads(patch[patch.index("-p") + 1])
+        assert body == {"metadata": {"ownerReferences": [
+            {"apiVersion": "batch/v1", "kind": "Job", "name": "cm-workflow", "uid": "1234-uid"}]}}
+        assert "now belongs to Job cm-workflow" in stdout and "after" in stdout
+
+    def test_helper_warns_and_goes_on_without_permission(self, tmp_path):
+        """A Role from before #390 cannot patch ConfigMaps; the build still runs."""
+        stdout, _ = self._run_helper(tmp_path, 1)
+        assert "WARNING" in stdout and "kubectl delete configmap cm-yamls -n ns" in stdout
+        assert stdout.rstrip().endswith("after")
+
+
 class TestMultiYearRasterWorkflow:
     """`raster-workflow --years` builds an annual series as one collection
     (issue #172): a COG per year and one hex tree partitioned by year."""

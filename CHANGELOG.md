@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The `<name>-yamls` ConfigMap is deleted with its workflow Job** (#390). Nothing ever deleted it: it had no owner, and the orchestrator only printed the delete command. By 2026-12-10, 200 of them had piled up in `geo-workflows`, which NRP's rule against keeping Kubernetes objects as storage forbids. The orchestrator now makes its own Job the ConfigMap's owner as its first step, so the Job's `ttlSecondsAfterFinished` removes both. `workflow-rbac.yaml` grants the `patch` on `configmaps` this needs. **Re-apply `workflow-rbac.yaml` in each namespace after upgrading**: under an older Role the build still runs, but it warns that the ConfigMap will outlive the Job and prints the command to delete it.
+
+### Fixed
 - **`_cng_fid` is the same on every run of convert** (#396). Rows were numbered along the Hilbert curve with nothing to order rows that share a curve cell (about 600 m across on the lon/lat plane), and convert does not preserve insertion order. Tied rows came out in whatever order the parallel scan gave, so two runs on the same input numbered them differently: 66,154 of 400,000 points in the issue's MRE. Hex, PMTiles and the GeoParquet are joined on `_cng_fid`, so a convert rerun after hex was built left them disagreeing. Ties are now ordered by a hash of the whole row, which makes the numbering a function of the source's content alone. For GDAL sources that content includes OGR's FID column. **Rebuilding an existing dataset may renumber its tied features**, so rebuild every output from one convert.
 
 ## [0.22.1] - 2026-12-03

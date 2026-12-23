@@ -1312,7 +1312,7 @@ def generate_dataset_workflow(
         print("  - configmap.yaml (job configs)")
         print("  - workflow.yaml (orchestrator)")
         print("\nTo run:")
-        print("  # One-time RBAC setup")
+        print("  # RBAC setup, once per namespace and again after upgrading cng-datasets")
         print(f"  kubectl apply -f {output_dir}/workflow-rbac.yaml")
         print("")
         print("  # Apply all workflow files (safe to re-run)")
@@ -1865,7 +1865,7 @@ def generate_raster_workflow(
         print("  - configmap.yaml")
         print("  - workflow.yaml")
         print("\nTo run:")
-        print(f"  kubectl apply -f {output_dir}/workflow-rbac.yaml  # one-time")
+        print(f"  kubectl apply -f {output_dir}/workflow-rbac.yaml  # once per namespace, and after upgrading")
         print(f"  kubectl apply -f {output_dir}/configmap.yaml -f {output_dir}/workflow.yaml")
 
 
@@ -2278,7 +2278,7 @@ def generate_mdim_workflow(
         print(f"  ⚠ {chunk_count} completions exceeds the ~{K8S_CHUNK_COUNT_GUIDELINE}-pod "
               f"guideline; consider --backend auto")
     print("To run:")
-    print(f"  kubectl apply -f {output_dir}/workflow-rbac.yaml  # one-time")
+    print(f"  kubectl apply -f {output_dir}/workflow-rbac.yaml  # once per namespace, and after upgrading")
     print(f"  kubectl apply -f {output_dir}/configmap.yaml -f {output_dir}/workflow.yaml")
 
 
@@ -2717,7 +2717,8 @@ wait_job {dataset_name}-merge {namespace} {step_timeout}
                         "image": "bitnami/kubectl:latest",
                         "command": ["bash", "-c"],
                         "args": [f"""set -e
-{_WAIT_JOB_SH}
+{_WAIT_JOB_SH}{_OWN_CONFIGMAP_SH}
+own_configmap {configmap_name} {namespace} {dataset_name}-workflow
 echo "Starting {dataset_name} raster workflow..."
 
 # Step 0: Setup bucket (absent for a private bucket, #373)
@@ -2742,7 +2743,7 @@ wait_job {dataset_name}-checksums {namespace} {step_timeout}
 echo "✓ Workflow complete!"
 echo "Clean up with:"
 echo "  kubectl delete jobs {cleanup_jobs} -n {namespace}"
-echo "  kubectl delete configmap {configmap_name} -n {namespace}"
+echo "  (ConfigMap {configmap_name} goes with the workflow Job)"
 """],
                         "resources": {
                             "requests": {"cpu": "500m", "memory": "512Mi"},
@@ -3554,7 +3555,10 @@ def _generate_workflow_rbac(namespace, output_path):
                 "metadata": {"name": "cng-datasets-workflow", "namespace": namespace},
                 "rules": [
                     {"apiGroups": ["batch"], "resources": ["jobs"], "verbs": ["get", "list", "watch", "create", "delete"]},
-                    {"apiGroups": [""], "resources": ["pods", "pods/log"], "verbs": ["get", "list"]}
+                    {"apiGroups": [""], "resources": ["pods", "pods/log"], "verbs": ["get", "list"]},
+                    # The orchestrator makes its Job the owner of its -yamls
+                    # ConfigMap, so the two are deleted together (#390).
+                    {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["patch"]},
                 ]
             },
             {
@@ -3646,6 +3650,26 @@ wait_job() {
 """
 
 
+# Shell for the orchestrator Jobs: make the Job the owner of its `-yamls`
+# ConfigMap, so the Job's ttlSecondsAfterFinished deletes both (#390). The
+# ConfigMap is applied before the Job exists, so the owner can only be set
+# once the Job runs. A namespace whose Role predates #390 cannot patch
+# ConfigMaps; the build then goes on and says how to clean up by hand.
+_OWN_CONFIGMAP_SH = r"""
+own_configmap() {
+  local cm="$1" ns="$2" job="$3" uid
+  uid=$(kubectl get job "$job" -n "$ns" -o jsonpath='{.metadata.uid}') || uid=""
+  if [ -n "$uid" ] && kubectl patch configmap "$cm" -n "$ns" --type merge \
+      -p "{\"metadata\":{\"ownerReferences\":[{\"apiVersion\":\"batch/v1\",\"kind\":\"Job\",\"name\":\"$job\",\"uid\":\"$uid\"}]}}" >/dev/null; then
+    echo "ConfigMap $cm now belongs to Job $job and is deleted with it"
+  else
+    echo "WARNING: could not make Job $job the owner of ConfigMap $cm, so it will outlive the Job."
+    echo "  Re-apply workflow-rbac.yaml, which grants patch on configmaps since #390,"
+    echo "  or delete it once the build is done: kubectl delete configmap $cm -n $ns"
+  fi
+}
+"""
+
 def _generate_argo_workflow(dataset_name, namespace, output_path, output_dir,
                             planned: bool = False, max_parallelism: int = 50,
                             pmtiles_chunked: bool = False):
@@ -3729,7 +3753,8 @@ wait_job {dataset_name}-pmtiles {namespace} 172800
                         "command": ["bash", "-c"],
                         "args": [f"""
 set -e
-{_WAIT_JOB_SH}
+{_WAIT_JOB_SH}{_OWN_CONFIGMAP_SH}
+own_configmap {configmap_name} {namespace} {dataset_name}-workflow
 echo "Starting {dataset_name} workflow..."
 
 # Step 0: Setup bucket with public access and CORS (absent for a private
@@ -3773,7 +3798,7 @@ echo "✓ Workflow complete!"
 echo ""
 echo "Clean up with:"
 echo "  kubectl delete jobs {dataset_name}-setup-bucket {dataset_name}-convert{' ' + dataset_name + '-plan' if planned else ''} {pmtiles_jobs} {dataset_name}-hex {dataset_name}-repartition {dataset_name}-checksums {dataset_name}-workflow -n {namespace} --ignore-not-found"
-echo "  kubectl delete configmap {configmap_name} -n {namespace}"
+echo "  (ConfigMap {configmap_name} goes with the workflow Job)"
 """],
                         "resources": {
                             "requests": {"cpu": "500m", "memory": "512Mi"},
