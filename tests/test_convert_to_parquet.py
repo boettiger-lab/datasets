@@ -2370,6 +2370,46 @@ class TestSpatialOrder:
         assert len(spans) == 4
         assert all(span < 1 for _, span in spans)
 
+    def test_ids_do_not_depend_on_source_order(self, tmp_path):
+        """Rows sharing a Hilbert cell get the same ids however the source
+        lists them, so a rerun of convert cannot renumber them (issue #396)."""
+        con = duckdb.connect()
+        con.execute("LOAD spatial")
+        # 2,000 points, 4 to a Hilbert cell (~0.0055 deg), each with a column
+        # named src that must not shadow the row alias the tiebreak hashes
+        rows = ("SELECT i AS src, ST_Point(-120 + (i // 4) * 0.01 + (i % 4) * 1e-5, 39) AS geom "
+                "FROM range(2000) t(i)")
+        ids = []
+        for name, order in [("asc", "src"), ("desc", "src DESC"), ("mixed", "hash(src)")]:
+            src_path, out = str(tmp_path / f"{name}.parquet"), str(tmp_path / f"{name}-out.parquet")
+            con.execute(f"COPY ({rows} ORDER BY {order}) TO '{src_path}' (FORMAT parquet, ROW_GROUP_SIZE 100)")
+            convert_to_parquet(src_path, out, progress=False)
+            ids.append(con.execute(f"SELECT src, _cng_fid FROM '{out}' ORDER BY src").fetchall())
+        con.close()
+        assert ids[0] == ids[1] == ids[2]
+        assert sorted(f for _, f in ids[0]) == list(range(1, 2001))
+
+    def test_ids_do_not_depend_on_source_order_ogr(self, tmp_path):
+        """The ST_Read path breaks ties the same way (issue #396). OGR's FID
+        is a column of the row, and GeoJSON numbers features by position
+        unless they carry an id, so each feature carries one: the two files
+        then hold the same rows in opposite orders."""
+        ids = []
+        for name, points in [("fwd", self.TIED), ("rev", self.TIED[::-1])]:
+            features = [{"type": "Feature", "id": i, "properties": {"src": i},
+                         "geometry": {"type": "Point", "coordinates": list(xy)}}
+                        for i, xy in points]
+            path, out = tmp_path / f"{name}.geojson", str(tmp_path / f"{name}.parquet")
+            path.write_text(json.dumps({"type": "FeatureCollection", "features": features}))
+            convert_to_parquet(str(path), out, progress=False)
+            con = duckdb.connect()
+            ids.append(con.execute(f"SELECT src, _cng_fid FROM '{out}' ORDER BY src").fetchall())
+            con.close()
+        assert ids[0] == ids[1]
+
+    # 40 points in 10 Hilbert cells, 4 to a cell
+    TIED = [(i, (-120 + (i // 4) * 0.01 + (i % 4) * 1e-5, 39.0)) for i in range(40)]
+
     def test_no_spatial_order_keeps_source_order(self, tmp_path):
         out = str(tmp_path / "out.parquet")
         convert_to_parquet(self._geojson(tmp_path), out, spatial_order=False, progress=False)
