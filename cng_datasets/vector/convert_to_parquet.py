@@ -1257,24 +1257,34 @@ def spatial_order_query(base_query: str, geom_col: str, id_column: Optional[str]
         geographic: The output is lon/lat, so the curve spans the whole plane.
             Otherwise it spans the data's own extent, computed in a first pass.
 
+    Rows that share a Hilbert cell (16 bits per axis, so ~600 m on the lon/lat
+    plane) are ordered by a hash of the whole row, so the numbering is a pure
+    function of the source's content (issue #396). Without it, convert's
+    ``preserve_insertion_order=false`` left ties in whatever order the parallel
+    scan gave, and a rerun could renumber features that hex and PMTiles had
+    already joined on. Rows still tied are identical in every column, so
+    which of them takes which id changes nothing in the output. The alias
+    ``_cng_row`` names the row as a whole; a source column of that name
+    would shadow it.
+
     Returns:
         Query with rows in Hilbert order (null geometries last)
     """
     if geographic:
-        source, box = f"({base_query}) AS src", WORLD_BOX
+        source, box = f"({base_query}) AS _cng_row", WORLD_BOX
     else:
-        source = f"({base_query}) AS src, (SELECT ST_Extent(ST_Extent_Agg(\"{geom_col}\")) AS box FROM ({base_query})) AS b"
+        source = f"({base_query}) AS _cng_row, (SELECT ST_Extent(ST_Extent_Agg(\"{geom_col}\")) AS box FROM ({base_query})) AS b"
         box = "b.box"
-    key = f'ST_Hilbert(src."{geom_col}", {box})'
+    key = f'ST_Hilbert(_cng_row."{geom_col}", {box}) NULLS LAST, hash(_cng_row)'
     if id_column:
         return f"""
-    SELECT ROW_NUMBER() OVER (ORDER BY {key} NULLS LAST) AS {id_column}, src.*
+    SELECT ROW_NUMBER() OVER (ORDER BY {key}) AS {id_column}, _cng_row.*
     FROM {source}
     ORDER BY {id_column}
     """
     return f"""
-    SELECT src.* FROM {source}
-    ORDER BY {key} NULLS LAST
+    SELECT _cng_row.* FROM {source}
+    ORDER BY {key}
     """
 
 
