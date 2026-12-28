@@ -784,10 +784,10 @@ class TestFloatNanNodata:
 
     N = 1024
 
-    def _src(self, temp_dir, dtype=None, nodata=None):
+    def _src(self, tmp_path, dtype=None, nodata=None):
         from osgeo import osr
         dtype = dtype or gdal.GDT_Float32
-        path = os.path.join(temp_dir, "src.tif")
+        path = os.path.join(str(tmp_path), "src.tif")
         ds = gdal.GetDriverByName("GTiff").Create(path, self.N, self.N, 1, dtype)
         ds.SetGeoTransform([0, 0.001, 0, 4, 0, -0.001])
         srs = osr.SpatialReference()
@@ -813,9 +813,9 @@ class TestFloatNanNodata:
         return nodata, base, ov
 
     @pytest.mark.timeout(60)
-    def test_undeclared_nan_becomes_nodata(self, temp_dir):
+    def test_undeclared_nan_becomes_nodata(self, tmp_path):
         from cng_datasets.raster import create_cog
-        out = create_cog(input_path=self._src(temp_dir), output_path=os.path.join(temp_dir, "c.tif"),
+        out = create_cog(input_path=self._src(tmp_path), output_path=os.path.join(str(tmp_path), "c.tif"),
                          blocksize=256, resampling="bilinear")
         nodata, base, ov = self._read(out)
         assert nodata is not None and math.isnan(nodata)
@@ -824,35 +824,35 @@ class TestFloatNanNodata:
         assert np.nanmean(ov) == pytest.approx(1.0)
 
     @pytest.mark.timeout(60)
-    def test_mosaic_cog_declares_nan_too(self, temp_dir):
+    def test_mosaic_cog_declares_nan_too(self, tmp_path):
         from cng_datasets.raster.cog import create_mosaic_cog
-        out = os.path.join(temp_dir, "m.tif")
-        create_mosaic_cog(source_urls=[self._src(temp_dir)], output_path=out,
+        out = os.path.join(str(tmp_path), "m.tif")
+        create_mosaic_cog(source_urls=[self._src(tmp_path)], output_path=out,
                           target_resolution=0.001)
         nodata, _, ov = self._read(out)
         assert nodata is not None and math.isnan(nodata)
         assert np.isnan(ov).mean() < 0.01
 
     @pytest.mark.timeout(60)
-    def test_a_given_or_declared_nodata_is_kept(self, temp_dir):
+    def test_a_given_or_declared_nodata_is_kept(self, tmp_path):
         from cng_datasets.raster import create_cog
-        out = create_cog(input_path=self._src(temp_dir, nodata=-9999),
-                         output_path=os.path.join(temp_dir, "d.tif"), blocksize=256)
+        out = create_cog(input_path=self._src(tmp_path, nodata=-9999),
+                         output_path=os.path.join(str(tmp_path), "d.tif"), blocksize=256)
         assert self._read(out)[0] == -9999
 
     @pytest.mark.timeout(60)
-    def test_an_integer_source_gets_no_nodata(self, temp_dir):
+    def test_an_integer_source_gets_no_nodata(self, tmp_path):
         from cng_datasets.raster import create_cog
-        out = create_cog(input_path=self._src(temp_dir, dtype=gdal.GDT_Byte),
-                         output_path=os.path.join(temp_dir, "i.tif"), blocksize=256)
+        out = create_cog(input_path=self._src(tmp_path, dtype=gdal.GDT_Byte),
+                         output_path=os.path.join(str(tmp_path), "i.tif"), blocksize=256)
         assert self._read(out)[0] is None
 
     @pytest.mark.timeout(60)
-    def test_coverage_prune_accepts_nan_nodata(self, temp_dir):
+    def test_coverage_prune_accepts_nan_nodata(self, tmp_path):
         """Unwritten tiles of a NaN-nodata COG read as NaN, which is the nodata."""
         from cng_datasets.raster import create_cog
         from cng_datasets.raster.cog import _DataCoverage
-        out = create_cog(input_path=self._src(temp_dir), output_path=os.path.join(temp_dir, "p.tif"),
+        out = create_cog(input_path=self._src(tmp_path), output_path=os.path.join(str(tmp_path), "p.tif"),
                          blocksize=256)
         cov, reason = _DataCoverage.open(out, [float("nan")])
         assert cov is not None, reason
