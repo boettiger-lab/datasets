@@ -350,6 +350,32 @@ def duckdb_readable(con: duckdb.DuckDBPyConnection, url: str) -> str:
     return _public_s3_url(key)
 
 
+def _endpoint_host(value: Optional[str]) -> Optional[str]:
+    """The host[:port] of an endpoint given with or without a scheme."""
+    if not value:
+        return None
+    return (urlparse(value).netloc if "://" in value else value).strip("/").lower() or None
+
+
+def _store_s3_url(url: str) -> Optional[str]:
+    """``s3://bucket/key`` for a path-style ``http(s)://`` URL on this job's
+    own store (its public or internal endpoint), or None for any other URL.
+
+    ``cng-datasets workflow`` writes a source as its public https address, but
+    a .gdb directory can only be copied with rclone, which reads ``s3://``
+    through the job's remote (#389).
+    """
+    if not url.lower().startswith(("http://", "https://")):
+        return None
+    parsed = urlparse(url)
+    hosts = {_endpoint_host(os.environ.get("AWS_PUBLIC_ENDPOINT") or "s3-west.nrp-nautilus.io"),
+             _endpoint_host(os.environ.get("AWS_S3_ENDPOINT"))}
+    key = parsed.path.strip("/")
+    if parsed.netloc.lower() in hosts and "/" in key:
+        return f"s3://{key}"
+    return None
+
+
 def _localize_gdb(source_url: str, verbose: bool = False) -> Tuple[str, Optional[str]]:
     """
     Copy a remote File Geodatabase (.gdb) to local disk and return its local path.
@@ -387,13 +413,21 @@ def _localize_gdb(source_url: str, verbose: bool = False) -> Tuple[str, Optional
     # .gdb subdir directly to reconstruct <tmp_root>/<name>.gdb/<objects>.
     local_path = os.path.join(tmp_root, basename)
 
+    # An https address on the job's own store is that store's s3:// object
+    # (#389). Any other http(s) host cannot be copied: a .gdb is a directory,
+    # and plain HTTP has no directory listing.
+    s3_url = source_url if source_url.startswith('s3://') else _store_s3_url(source_url)
+    if s3_url is None:
+        shutil.rmtree(tmp_root, ignore_errors=True)
+        raise ValueError(
+            f"Cannot copy the File Geodatabase {source_url!r}: a .gdb is a directory, "
+            "and plain HTTP cannot list one. Pass it as s3://<bucket>/<path>.gdb, "
+            "or as a .zip of the .gdb.")
+
     # Convert s3://bucket/path -> <remote>:bucket/path, the remote the job's
     # profile names (CNG_RCLONE_REMOTE, default nrp; #373). Matches
     # _localize_input in the raster path.
-    if source_url.startswith('s3://'):
-        rclone_src = f"{rclone_remote()}:" + source_url[len('s3://'):]
-    else:
-        rclone_src = source_url
+    rclone_src = f"{rclone_remote()}:" + s3_url[len('s3://'):]
 
     print(f"  Remote File Geodatabase detected — localizing via rclone → {local_path}")
     cmd = ['rclone', 'copy', '--s3-no-check-bucket', '--transfers', '4',
@@ -405,6 +439,13 @@ def _localize_gdb(source_url: str, verbose: bool = False) -> Tuple[str, Optional
     except (subprocess.CalledProcessError, FileNotFoundError) as e:
         shutil.rmtree(tmp_root, ignore_errors=True)
         raise RuntimeError(f"rclone failed to localize {source_url!r}: {e}")
+
+    # rclone copies nothing, and succeeds, when the path holds no objects. Say
+    # so here rather than leave ST_Read to fail on a missing directory.
+    if not (os.path.isdir(local_path) and os.listdir(local_path)):
+        shutil.rmtree(tmp_root, ignore_errors=True)
+        raise RuntimeError(
+            f"No File Geodatabase at {source_url!r}: rclone found no objects at {rclone_src}")
 
     return local_path, tmp_root
 
