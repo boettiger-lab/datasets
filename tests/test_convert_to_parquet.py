@@ -76,6 +76,7 @@ class TestLocalizeGdb:
         def fake_run(cmd, check=False, **kw):
             captured["cmd"] = cmd
             os.makedirs(cmd[-1], exist_ok=True)  # simulate rclone creating the dir
+            open(os.path.join(cmd[-1], "gdb"), "w").close()
 
         with patch("cng_datasets.vector.convert_to_parquet.shutil.which",
                    return_value="/usr/bin/rclone"), \
@@ -97,6 +98,56 @@ class TestLocalizeGdb:
             if tmp_dir and os.path.exists(tmp_dir):
                 import shutil as _sh
                 _sh.rmtree(tmp_dir, ignore_errors=True)
+
+    @staticmethod
+    def _localize(url, objects=True):
+        """Run _localize_gdb with a stand-in rclone; return (rclone source, local, tmp)."""
+        captured = {}
+
+        def fake_run(cmd, check=False, **kw):
+            captured["src"] = cmd[-2]
+            os.makedirs(cmd[-1], exist_ok=True)
+            if objects:
+                open(os.path.join(cmd[-1], "gdb"), "w").close()
+
+        with patch("cng_datasets.vector.convert_to_parquet.shutil.which",
+                   return_value="/usr/bin/rclone"), \
+             patch("cng_datasets.vector.convert_to_parquet.subprocess.run",
+                   side_effect=fake_run):
+            local, tmp_dir = _localize_gdb(url)
+        import shutil as _sh
+        _sh.rmtree(tmp_dir, ignore_errors=True)
+        return captured["src"], local, tmp_dir
+
+    @pytest.mark.parametrize("url, env", [
+        # The public address `cng-datasets workflow` writes for a source (#389)
+        ("https://s3-west.nrp-nautilus.io/public-tpl/raw/ds672.gdb", {}),
+        ("https://store.example.org/public-tpl/raw/ds672.gdb/",
+         {"AWS_PUBLIC_ENDPOINT": "store.example.org"}),
+        ("http://rook-ceph-rgw-nautiluss3.rook/public-tpl/raw/ds672.gdb",
+         {"AWS_S3_ENDPOINT": "rook-ceph-rgw-nautiluss3.rook"}),
+    ])
+    def test_https_gdb_on_the_store_is_copied_as_s3(self, monkeypatch, url, env):
+        for name in ("AWS_PUBLIC_ENDPOINT", "AWS_S3_ENDPOINT", "CNG_RCLONE_REMOTE"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in env.items():
+            monkeypatch.setenv(name, value)
+        src, local, _ = self._localize(url)
+        assert src == "nrp:public-tpl/raw/ds672.gdb"
+        assert local.endswith("/ds672.gdb")
+
+    def test_https_gdb_elsewhere_is_refused_with_advice(self, monkeypatch):
+        monkeypatch.delenv("AWS_PUBLIC_ENDPOINT", raising=False)
+        monkeypatch.delenv("AWS_S3_ENDPOINT", raising=False)
+        with patch("cng_datasets.vector.convert_to_parquet.shutil.which",
+                   return_value="/usr/bin/rclone"):
+            with pytest.raises(ValueError, match="s3://<bucket>/<path>.gdb"):
+                _localize_gdb("https://example.org/data/x.gdb")
+
+    def test_a_path_with_no_objects_says_so(self):
+        """rclone copies nothing, and exits 0, for a path that holds no objects."""
+        with pytest.raises(RuntimeError, match="No File Geodatabase at .*rclone found no objects"):
+            self._localize("s3://public-tpl/raw/gone.gdb", objects=False)
 
     def test_remote_gdb_without_rclone_raises(self):
         with patch("cng_datasets.vector.convert_to_parquet.shutil.which",

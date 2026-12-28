@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Convert reads a geometry column of any name** (#375). DuckDB 2.0 types a geometry column with its CRS, `GEOMETRY('EPSG:4326')`, and convert matched the type `GEOMETRY` exactly. It then guessed the column by name, so a source whose column is not named `geom`, `geometry` or `shape` failed with `Binder Error: Column "geom" in EXCLUDE list not found`. This covered every FileGDB written by GDAL (`wkb_geometry`) and GeoPackages with `the_geom`. The column now keeps the source's name, as it did before DuckDB 2.0.
+- **Convert copies a remote FileGDB given by its https address** (#389). `cng-datasets workflow --source-url https://<store>/<bucket>/x.gdb` wrote a convert step that handed the URL to `rclone copy` unchanged, and rclone read it as a remote name and failed. An `http(s)://` address on the job's own store, its public or internal endpoint, is now copied as the `s3://` object it names. An address on any other host is refused with advice to pass `s3://` or a `.zip` of the `.gdb`, since plain HTTP cannot list a directory. A `.gdb` path that holds no objects now fails with that message; before, rclone copied nothing and `ST_Read` failed later with `Could not open GDAL dataset`.
 
 ## [0.22.3] - 2026-12-28
 
