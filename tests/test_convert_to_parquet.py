@@ -105,6 +105,47 @@ class TestLocalizeGdb:
                 _localize_gdb("s3://bucket/x.gdb")
 
 
+class TestGeometryColumnName:
+    """The geometry column keeps the name the source gives it (#375). DuckDB 2.0
+    types it GEOMETRY('<crs>'), which an exact type match missed, so any name
+    other than geom, geometry or shape failed the conversion."""
+
+    GEOJSON = ('{"type":"FeatureCollection","features":[{"type":"Feature",'
+               '"properties":{"name":"a"},"geometry":{"type":"Polygon","coordinates":'
+               '[[[-120,38],[-119.99,38],[-119.99,38.01],[-120,38.01],[-120,38]]]}}]}')
+
+    def _source(self, tmp_path, driver, name, ext):
+        import subprocess
+        src = tmp_path / "one.geojson"
+        src.write_text(self.GEOJSON)
+        out = tmp_path / f"{name}.{ext}"
+        subprocess.run(["ogr2ogr", "-f", driver, str(out), str(src), "-nln", "parcels",
+                        "-lco", f"GEOMETRY_NAME={name}"], check=True)
+        return str(out)
+
+    @pytest.mark.parametrize("driver, ext, name", [
+        ("OpenFileGDB", "gdb", "wkb_geometry"),   # the issue: GDB, linearized to GPKG
+        ("OpenFileGDB", "gdb", "geom"),
+        ("GPKG", "gpkg", "the_geom"),
+    ])
+    def test_converts_with_the_sources_geometry_name(self, tmp_path, driver, ext, name):
+        src = self._source(tmp_path, driver, name, ext)
+        out = str(tmp_path / "out.parquet")
+        convert_to_parquet(src, out, layer="parcels", progress=False)
+        con = duckdb.connect()
+        con.execute("LOAD spatial")
+        cols = dict((r[0], r[1]) for r in con.execute(f"DESCRIBE FROM '{out}'").fetchall())
+        rows = con.execute(f'SELECT name, ST_Area("{name}") FROM \'{out}\'').fetchall()
+        con.close()
+        assert cols[name].upper().startswith("GEOMETRY")
+        assert rows[0][0] == "a" and rows[0][1] == pytest.approx(1e-4, rel=1e-3)
+
+    def test_detects_a_crs_typed_geometry_column(self, tmp_path):
+        from cng_datasets.vector.convert_to_parquet import get_geometry_column
+        src = self._source(tmp_path, "GPKG", "the_geom", "gpkg")
+        assert get_geometry_column(src, layer="parcels") == ("the_geom", False)
+
+
 class TestReprojectQueryAxisOrder:
     """Axis-order handling in the read/reproject query (regression for #128).
 
