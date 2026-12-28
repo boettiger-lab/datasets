@@ -5,7 +5,7 @@ Functions for creating complete dataset processing workflows with
 multiple coordinated Kubernetes jobs.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional, Dict, Any, List, Tuple, Union
 from pathlib import Path
 import os
@@ -28,8 +28,13 @@ _CONFIG_KEYS = {
     "rclone_secret_name", "rclone_remote", "priority_class", "node_affinity",
     "namespace", "armada_queue", "armada_max_cpu", "armada_max_memory",
     "s3_https", "armada_lookout_url", "armada_requeues_preempted",
-    "public_bucket", "node_selector",
+    "public_bucket", "node_selector", "short_unit_priority_class",
 }
+
+# Settings that name an object only one cluster has. A profile that leaves
+# one out gets it empty, not NRP's value: a priorityClassName the cluster
+# lacks makes every pod fail admission (#395).
+_CLUSTER_OBJECT_KEYS = {"short_unit_priority_class"}
 
 
 def _nodata_cli_value(nodata_value) -> Optional[str]:
@@ -124,6 +129,19 @@ class ClusterConfig:
     # relied on that will now hit the quota instead of running slowly — pass
     # `--priority-class opportunistic` to restore the old behaviour.
     priority_class: str = ""
+    # Priority class for fan-outs of short units: the hex Job of a raster or
+    # mdim build chunked below h0 (--chunk-resolution), whose pods each take
+    # minutes. Used only when neither --priority-class nor the profile's
+    # priority_class names a class, and only on the k8s backend (Armada maps
+    # k8s classes to its own default). NRP's practice is `opportunistic` for
+    # such work: a preempted chunk costs little to redo, and NRP's usage policy
+    # does not check negative-priority pods, so a request above a short pod's
+    # use is no violation. A default-priority pod is held to a request close to
+    # what it uses, and the planner's estimate is only a floor (0.6 GiB
+    # estimated against 5.3 GB measured in #395), so it cannot size the pod
+    # instead. Long h0-level pods keep default priority (#201). A profile that
+    # does not set this gets "" (see _CLUSTER_OBJECT_KEYS).
+    short_unit_priority_class: str = "opportunistic"
     # Node affinity: "gpu-avoid" (default NRP rule) or "none" (disable)
     node_affinity: str = "gpu-avoid"
     # Labels every generated pod must run on, written as the pod's
@@ -231,6 +249,8 @@ def cluster_config_from_args(
     base: Dict[str, Any] = {}
     if profile is not None:
         base = load_profile(profile)
+        for key in _CLUSTER_OBJECT_KEYS:
+            base.setdefault(key, "")
 
     # Apply non-None CLI overrides on top of profile values
     for key, value in cli_overrides.items():
@@ -284,6 +304,29 @@ def _apply_scheduling(pod_spec: Dict[str, Any], config: ClusterConfig) -> None:
         pod_spec["affinity"] = affinity
     if config.node_selector:
         pod_spec["nodeSelector"] = {str(k): str(v) for k, v in config.node_selector.items()}
+
+
+def short_unit_config(config: ClusterConfig, priority_class: Optional[str],
+                      chunk_resolution: int) -> ClusterConfig:
+    """The config for a hex fan-out's pods: *config*, with the profile's
+    short-unit priority class when the fan-out is chunked below h0 and no
+    priority class was asked for (#395). *priority_class* is the caller's
+    --priority-class, None when not given; an explicit '' keeps default
+    priority."""
+    if (chunk_resolution and priority_class is None and not config.priority_class
+            and config.short_unit_priority_class):
+        return replace(config, priority_class=config.short_unit_priority_class)
+    return config
+
+
+def _hex_priority_line(hex_config: ClusterConfig, config: ClusterConfig, backend: str) -> str:
+    """One line on the hex pods' priority, for the generator's summary (#395)."""
+    if backend == "armada":
+        return "  Hex priority: set by the Armada job set (--armada-priority-class)"
+    if hex_config.priority_class != config.priority_class:
+        return (f"  Hex priority: {hex_config.priority_class} (short chunked pods, #395); "
+                f"--priority-class '' keeps default priority")
+    return f"  Hex priority: {hex_config.priority_class or 'default (no priorityClassName)'}"
 
 
 def _job_metadata(manager, job_name: str) -> Dict[str, Any]:
@@ -1684,12 +1727,14 @@ def generate_raster_workflow(
     # source is untouched, so the full list is passed through.
     hex_nodata = _primary_nodata_cli_value(nodata_value) if needs_preprocess else nodata_value
 
-    # Generate raster hex tiling job
+    # Generate raster hex tiling job. A fan-out chunked below h0 runs short
+    # pods, which take the profile's short-unit priority class (#395).
+    hex_config = short_unit_config(config, priority_class, chunk_resolution)
     _generate_raster_hex_job(
         manager, k8s_name, hex_input_url, bucket, output_path, git_repo,
         h3_resolution, parent_resolutions, value_column, hex_nodata,
         hex_memory, max_parallelism, hex_storage=hex_storage,
-        hex_resampling=hex_resampling, config=config,
+        hex_resampling=hex_resampling, config=hex_config,
         s3_dataset=dataset_name, h0_subset=h0_subset,
         hex_workers=hex_workers, hex_chunk_size=hex_chunk_size, hex_cpu=hex_cpu,
         chunk_resolution=chunk_resolution, chunk_count=chunk_count,
@@ -1795,6 +1840,7 @@ def generate_raster_workflow(
         print(f"  ⚠ {hex_completions} hex completions exceeds the "
               f"~{K8S_CHUNK_COUNT_GUIDELINE}-pod namespace guideline for a single indexed Job.")
         print("    Consider --backend armada (or --backend auto), which has no pod cap.")
+    hex_profile_hint += "\n" + _hex_priority_line(hex_config, config, backend)
 
     if backend == "armada":
         armada_files = convert_workflow_to_armada(
@@ -2228,9 +2274,12 @@ def generate_mdim_workflow(
         "requests": {"cpu": str(hex_cpu), "memory": hex_memory, "ephemeral-storage": hex_storage},
         "limits": {"cpu": str(hex_cpu), "memory": hex_memory, "ephemeral-storage": hex_storage},
     }
+    # A spatial fan-out chunked below h0 runs short pods (#395).
+    hex_config = short_unit_config(config, priority_class,
+                                   chunk_resolution if fan_out == "space" else 0)
     job_spec = _indexed_hex_job_spec(
         manager, k8s_name, command_str, env, resources, completions,
-        max_parallelism, hex_retries, max_failed_indexes, config)
+        max_parallelism, hex_retries, max_failed_indexes, hex_config)
     manager.save_job_yaml(job_spec, str(output_path / f"{k8s_name}-hex.yaml"))
 
     if merge_chunks:
@@ -2267,6 +2316,7 @@ def generate_mdim_workflow(
             f"res-{chunk_resolution} chunks" if chunk_resolution else "h0 cells")
     print(f"\n✓ Generated mdim workflow for {dataset_name}: {completions} hex completions "
           f"({what}), {len(inputs)} input(s), variables {', '.join(variables)}")
+    print(_hex_priority_line(hex_config, config, backend))
     if backend == "armada":
         files = convert_workflow_to_armada(
             k8s_yaml_dir=str(output_path), dataset_name=k8s_name,

@@ -425,6 +425,20 @@ class TestMdimWorkflow:
                 in checksums["spec"]["template"]["spec"]["containers"][0]["command"][2])
 
     @pytest.mark.timeout(60)
+    def test_chunked_space_fan_out_is_opportunistic_on_nrp(self, tmp_path, cube):
+        """Short chunked pods get NRP's short-unit class; h0 cells keep default (#395)."""
+        from cng_datasets.k8s import generate_mdim_workflow
+        classes = {}
+        for chunk_resolution in (0, 1):
+            out = tmp_path / f"wf{chunk_resolution}"
+            generate_mdim_workflow("cube/loca", [cube], ["tas"], "b", output_dir=str(out),
+                                   h3_resolution=5, h0_subset=[50], fan_out="space",
+                                   chunk_resolution=chunk_resolution)
+            job, _ = self._hex_cmd(out)
+            classes[chunk_resolution] = job["spec"]["template"]["spec"].get("priorityClassName")
+        assert classes == {0: None, 1: "opportunistic"}
+
+    @pytest.mark.timeout(60)
     def test_the_pod_command_parses_through_the_cli(self, tmp_path, cube):
         """The flags the generator writes must be the flags `mdim` accepts."""
         import shlex

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **On NRP, chunked raster and mdim hex fan-outs run at `opportunistic`** (#395). A build chunked below h0 (`--chunk-resolution`) runs many pods of a few minutes each. They had default priority with the 32Gi default `--hex-memory`, which NRP's usage policy holds to a request close to measured use: a measured run of this shape peaked at 5.3 GB. The planner's estimate (0.6 GiB there) is a floor, so it cannot size the pods instead. The hex Job of such a build now gets the profile's new `short_unit_priority_class`, `opportunistic` in the `nrp` profile and with no profile. A preempted chunk costs little to redo, and preemption does not count against a chunk's retries. The class applies only when neither `--priority-class` nor the profile's `priority_class` names one; `--priority-class ''` keeps default priority. h0-level hex pods, which run for hours, keep default priority (#201), as do vector builds and every other step. Armada jobs are unchanged. A profile other than `nrp` gets the setting only by naming it, because a class the cluster lacks fails every pod at admission. The generator prints the hex pods' priority.
+
 ## [0.22.3] - 2026-12-28
 
 ### Fixed

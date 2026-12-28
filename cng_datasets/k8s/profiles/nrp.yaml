@@ -16,6 +16,12 @@ rclone_remote: nrp
 # `--priority-class opportunistic` for work that really is interruptible, or to
 # exceed a namespace quota (which default priority cannot do).
 priority_class: ""
+# Fan-outs of short units (a raster or mdim hex Job chunked below h0 with
+# --chunk-resolution) run at `opportunistic` unless a priority class is given:
+# a preempted chunk costs little to redo, and NRP's usage policy does not check
+# negative-priority pods, so a request above a short pod's use breaks no rule
+# (#395). Other profiles leave this out, since the class exists only on NRP.
+short_unit_priority_class: opportunistic
 namespace: geo-workflows
 node_affinity: gpu-avoid
 # No nodeSelector: gpu-avoid places pods on NRP.
