@@ -67,6 +67,8 @@ def repartition_by_h0(
     cleanup: bool = True,
     memory_limit: str = None,
     sort_range_rows: int = None,
+    usage_out: str = None,
+    shape: dict = None,
 ) -> None:
     """
     Repartition chunks by h0 for efficient spatial querying.
@@ -86,6 +88,11 @@ def repartition_by_h0(
             larger h0 partition is sorted in contiguous id ranges of about this
             many rows, which are then streamed in order into its one file, so
             scratch space tracks the range rather than the partition (#339).
+        usage_out: Write the hex pods' measured resource use, and memory
+            fitted against the plan's estimated cells, to this JSON file
+            (local or s3://) before the chunks and their markers are removed
+            (#382). Nothing is written when no chunk recorded its use.
+        shape: The build parameters that use is valid for, recorded with it.
     """
     print(f"Repartitioning chunks from {chunks_dir} to {output_dir}")
 
@@ -399,6 +406,20 @@ def repartition_by_h0(
     shutil.rmtree(local_dir, ignore_errors=True)
 
     print('✓ Repartitioning complete!')
+
+    if usage_out:
+        # After the published output is complete, before cleanup purges the
+        # markers. A failure here is reported, never fatal: the data is done.
+        try:
+            from cng_datasets.raster.merge import report_chunk_usage, write_usage_sidecar
+            from .usage import fit_memory_to_cells
+            summary = report_chunk_usage(chunks_dir, con, hex_workers=False)
+            if summary:
+                summary["memory_fit"] = fit_memory_to_cells(chunks_dir, con)
+            write_usage_sidecar(summary, usage_out, shape=shape,
+                                chunks_dir=chunks_dir, output_dir=output_dir)
+        except Exception as e:
+            print(f'⚠ Could not record the hex pods\' resource use: {e}')
 
     # Clean up chunks directory if requested
     if cleanup and chunks_dir.startswith('s3://'):

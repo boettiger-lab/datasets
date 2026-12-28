@@ -142,7 +142,7 @@ def _every_chunk_ran_empty(con, chunks_dir: str) -> bool:
 _SUGGESTED_MEMORY_HEADROOM = 1.25
 
 
-def report_chunk_usage(chunks_dir: str, con=None) -> Optional[dict]:
+def report_chunk_usage(chunks_dir: str, con=None, hex_workers: bool = True) -> Optional[dict]:
     """Summarise the resources a fan-out's pods used against what they asked
     for, and suggest a size for the next build of the same shape (issue #183).
 
@@ -151,6 +151,9 @@ def report_chunk_usage(chunks_dir: str, con=None) -> Optional[dict]:
     memory where it was sampled, since page cache is reclaimed before anything
     is killed. Cpu is suggested from the mean of each pod's lifetime average,
     because a slice given fewer cores mostly just runs longer.
+
+    *hex_workers* False leaves out the --hex-workers advice, for a vector
+    fan-out, which has no worker pool (#382).
 
     Returns the summary, or None when no marker carries usage (an older build,
     or pods outside a bounded cgroup). Printing it is the point: the requests
@@ -210,7 +213,9 @@ def report_chunk_usage(chunks_dir: str, con=None) -> Optional[dict]:
               f"(95th percentile {cpu_p95:.1f}); slowest pod "
               + (f"{slowest / 60:.0f} min" if slowest >= 120 else f"{slowest:.0f} s"))
     flags = f"--hex-memory {memory_gi}Gi" + (f" --hex-cpu {cpu}" if cpu else "")
-    if workers and workers == min_workers:
+    if not hex_workers:
+        print(f"  For the next build of this shape: {flags}")
+    elif workers and workers == min_workers:
         # Pinned, because --hex-workers defaults to --hex-cpu, and the memory
         # measured here is what this many workers used.
         flags += f" --hex-workers {workers}"

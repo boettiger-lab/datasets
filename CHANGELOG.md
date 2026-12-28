@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Vector hex pods record their resource use** (#382). Each hex pod writes a marker under `chunks/_manifest/` with its measured peak memory, cpu and runtime, beside the plan's estimated cells for its chunk, its rows and the cells it wrote. Repartition summarises the markers into `<dataset>.usage.json`, the sidecar raster builds write (#369), before it removes the chunks. It prints the largest peak with a suggested `--hex-memory` and `--hex-cpu`, and a line fitted to memory against estimated cells, in GiB plus GiB per million cells. Nothing is sized from it yet: the fit is the calibration #382 needs, and one build is not enough to set hex memory from the plan. Builds with `--chunk-size` have no estimates, so their sidecar carries no fit. A failure to record or summarise is reported and never fails the build.
+
 ## [0.22.4] - 2026-12-28
 
 ### Changed

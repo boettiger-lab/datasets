@@ -257,6 +257,8 @@ Raster workflows chunk by H3 cell instead: one h0 base cell per pod by default, 
 1. **Hex** (`<name>-hex.yaml`): each pod tiles its chunk at the target resolution and all parent resolutions, and writes `s3://bucket/<dataset>/chunks/chunk_<id>.parquet`.
 2. **Repartition** (`<name>-repartition.yaml`): reads all chunks, partitions them by h0 cell, writes `s3://bucket/<dataset>/hex/h0=<cell>/data_0.parquet` and deletes `chunks/`.
 
+Each hex pod also writes a usage marker to `chunks/_manifest/chunk-<id>.parquet`: its measured peak memory, cpu and runtime, with the plan's estimated cells for the chunk and the cells it wrote. Before deleting `chunks/`, repartition summarises the markers into `s3://bucket/<dataset>.usage.json`, with the build's shape, a suggested `--hex-memory` and `--hex-cpu`, and memory fitted against estimated cells (#382). Read it before sizing the next build of the same shape; nothing applies it automatically.
+
 ### Output structure
 
 ```
@@ -264,6 +266,7 @@ s3://bucket/
 ├── <dataset>.parquet         # GeoParquet with all attributes
 ├── <dataset>.pmtiles         # PMTiles vector tiles
 ├── <dataset>.checksums.json  # size and checksum of each output (see Sizes and checksums)
+├── <dataset>.usage.json      # what the hex pods used, and the build's shape
 └── <dataset>/
     └── hex/                  # H3-indexed parquet, partitioned by h0
         ├── h0=<cell>/data_0.parquet   # <cell> is the h0 cell id as an integer
