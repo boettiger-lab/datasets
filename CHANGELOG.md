@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The Docker image builds again** (#400). The build checks that the GDAL bindings match the system GDAL, and compared each binding's version string with `gdal-config --version`. The GDAL 3.14.0beta2 base image ships a `gdal-config` that still says `3.14.0dev`, so every build since 2026-12-23 failed, and `ghcr.io/boettiger-lab/datasets:latest` stayed at 0.22.1. The check now compares the `X.Y.Z` release number, which still catches a binding that carries its own GDAL.
+
 ## [0.22.2] - 2026-12-23
 
 ### Fixed
