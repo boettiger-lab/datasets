@@ -1554,6 +1554,8 @@ class TestProfileLoading:
         # scales with pod runtime, so it was the wrong default for the
         # multi-hour pods this profile mostly generates (issue #201).
         assert profile["priority_class"] == ""
+        # Except for short chunked fan-outs (#395)
+        assert profile["short_unit_priority_class"] == "opportunistic"
         assert profile["node_affinity"] == "gpu-avoid"
 
     @pytest.mark.timeout(5)
@@ -3036,6 +3038,93 @@ class TestConfigMapOwnedByOrchestrator:
         stdout, _ = self._run_helper(tmp_path, 1)
         assert "WARNING" in stdout and "kubectl delete configmap cm-yamls -n ns" in stdout
         assert stdout.rstrip().endswith("after")
+
+
+class TestShortUnitPriority:
+    """Issue #395: on NRP's k8s backend, the hex Job of a raster build chunked
+    below h0 runs short pods, which get `opportunistic` unless a priority class
+    is given. Long h0-level pods keep default priority (#201), and so does
+    every other cluster."""
+
+    @staticmethod
+    def _pods(tmpdir, monkeypatch, **kwargs):
+        import cng_datasets.raster.cog as cog
+        monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
+        kwargs.setdefault("chunk_resolution", 1)
+        generate_raster_workflow(dataset_name="ras", source_urls="https://e.com/x.tif",
+                                 bucket="b", output_dir=tmpdir, h0_subset=[50], **kwargs)
+        pods = {}
+        for f in Path(tmpdir).glob("ras-*.yaml"):
+            job = yaml.safe_load(f.read_text())
+            pods[f.name[len("ras-"):-len(".yaml")]] = job["spec"]["template"]["spec"]
+        return pods
+
+    @staticmethod
+    def _profile(tmpdir, **values):
+        path = Path(tmpdir) / "other.yaml"
+        path.write_text(yaml.safe_dump({"name": "other", **values}))
+        return str(path)
+
+    @pytest.mark.timeout(10)
+    @pytest.mark.parametrize("profile", [None, "nrp"])
+    def test_chunked_hex_is_opportunistic_on_nrp(self, monkeypatch, capsys, profile):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pods = self._pods(tmpdir, monkeypatch, profile=profile)
+        assert pods["hex"]["priorityClassName"] == "opportunistic"
+        # Only the fan-out: the merge and checksums steps are single long pods
+        for step in ("merge", "checksums", "setup-bucket"):
+            assert "priorityClassName" not in pods[step], step
+        assert "Hex priority: opportunistic" in capsys.readouterr().out
+
+    @pytest.mark.timeout(10)
+    def test_h0_level_hex_keeps_default_priority(self, monkeypatch):
+        """The #201 case: h0-level pods run for hours."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pods = self._pods(tmpdir, monkeypatch, chunk_resolution=0)
+        assert "priorityClassName" not in pods["hex"]
+
+    @pytest.mark.timeout(10)
+    @pytest.mark.parametrize("given, expected", [("", None), ("standard", "standard")])
+    def test_an_explicit_priority_class_wins(self, monkeypatch, given, expected):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pods = self._pods(tmpdir, monkeypatch, priority_class=given)
+        assert pods["hex"].get("priorityClassName") == expected
+
+    @pytest.mark.timeout(10)
+    def test_a_profile_priority_class_wins(self, monkeypatch):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pods = self._pods(tmpdir, monkeypatch,
+                              profile=self._profile(tmpdir, priority_class="standard"))
+        assert pods["hex"]["priorityClassName"] == "standard"
+
+    @pytest.mark.timeout(10)
+    def test_another_profile_does_not_inherit_nrps_class(self, monkeypatch):
+        """`opportunistic` exists only on NRP; elsewhere a pod naming it fails admission."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pods = self._pods(tmpdir, monkeypatch,
+                              profile=self._profile(tmpdir, namespace="cirrus-ns", node_affinity="none"))
+        assert "priorityClassName" not in pods["hex"]
+
+    @pytest.mark.timeout(10)
+    def test_a_profile_can_name_its_own_short_unit_class(self, monkeypatch):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pods = self._pods(tmpdir, monkeypatch,
+                              profile=self._profile(tmpdir, short_unit_priority_class="low"))
+        assert pods["hex"]["priorityClassName"] == "low"
+
+    @pytest.mark.timeout(10)
+    def test_armada_jobs_keep_their_own_class(self, monkeypatch, capsys):
+        """Armada maps k8s classes to its non-preemptible default (#183)."""
+        import json
+        from cng_datasets.k8s.armada import DEFAULT_ARMADA_PRIORITY_CLASS
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._pods(tmpdir, monkeypatch, backend="armada")
+            files = list(Path(tmpdir).glob("armada-*hex*"))
+            assert files
+            text = "".join(f.read_text() for f in files)
+        assert "opportunistic" not in text
+        assert DEFAULT_ARMADA_PRIORITY_CLASS in text
+        assert "Hex priority: set by the Armada job set" in capsys.readouterr().out
 
 
 class TestMultiYearRasterWorkflow:

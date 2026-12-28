@@ -195,7 +195,10 @@ generator prints the resulting profile when it runs.
 priority -2000000000 and preemption exposure scales with runtime; a measured
 LANDFIRE build spread 5x in runtime because of it. It is still the right choice
 for genuinely interruptible work, or when a build must exceed its namespace
-quota, via `--priority-class opportunistic`.
+quota, via `--priority-class opportunistic`. The exception is a raster or mdim
+hex fan-out chunked below h0 (`--chunk-resolution`): on NRP its short pods get
+`opportunistic` by default (#395). Pass `--priority-class ''` to keep default
+priority there.
 
 **S3 throttling (503 SlowDown):** Transient. Wait a few minutes and retry.
 

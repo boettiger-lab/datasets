@@ -571,7 +571,7 @@ def main():
     raster_workflow_parser.add_argument("--s3-secret-name", default=None, metavar="SECRET", help="Kubernetes secret name for S3 credentials (default from profile, or 'aws')")
     raster_workflow_parser.add_argument("--rclone-secret-name", default=None, metavar="SECRET", help="Kubernetes secret name for rclone config (default from profile, or 'rclone-config')")
     raster_workflow_parser.add_argument("--rclone-remote", default=None, metavar="REMOTE", help="Rclone remote name for setup-bucket (default from profile, or 'nrp')")
-    raster_workflow_parser.add_argument("--priority-class", default=None, metavar="CLASS", help="Kubernetes priorityClassName; '' to omit (default: omitted, i.e. default priority 0). Pass 'opportunistic' for genuinely interruptible work, or to exceed a namespace quota — on NRP it is the lowest priority available and preemption exposure scales with pod runtime (#201)")
+    raster_workflow_parser.add_argument("--priority-class", default=None, metavar="CLASS", help="Kubernetes priorityClassName; '' to omit (default: omitted, i.e. default priority 0). Pass 'opportunistic' for genuinely interruptible work, or to exceed a namespace quota — on NRP it is the lowest priority available and preemption exposure scales with pod runtime (#201). On NRP the hex Job of a build chunked below h0 (--chunk-resolution) gets the profile's short_unit_priority_class, 'opportunistic', unless this is given (#395)")
     raster_workflow_parser.add_argument("--node-affinity", default=None, choices=["gpu-avoid", "none"], help="Node affinity: 'gpu-avoid' (NRP GPU avoidance) or 'none' to omit (default from profile)")
 
     # Sync job generation command

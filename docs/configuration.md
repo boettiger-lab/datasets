@@ -18,6 +18,7 @@ All cluster-specific values in generated Kubernetes job specs default to NRP Nau
 | `rclone_remote` | `nrp` | Rclone remote name for every upload and localization, in shell steps and (as `CNG_RCLONE_REMOTE`) in the Python steps |
 | `namespace` | `geo-workflows` | Namespace the jobs run in, and the default Armada queue |
 | `priority_class` | `""` (omitted) | Kubernetes `priorityClassName`. Omitted means default priority; `opportunistic` is for short, interruptible work only |
+| `short_unit_priority_class` | `opportunistic` in the `nrp` profile and with no profile; `""` in any profile that leaves it out | Priority class for the hex Job of a raster or mdim build chunked below h0 (`--chunk-resolution`), whose pods each run for minutes. Used only when neither `--priority-class` nor `priority_class` names a class, and only on the k8s backend. A profile must set it to inherit it, because a class the cluster lacks fails every pod at admission |
 | `node_affinity` | `gpu-avoid` | `gpu-avoid` adds NRP NFD GPU-avoidance rule; `none` omits affinity entirely |
 | `node_selector` | none | Map of node labels written as every pod's `nodeSelector`, e.g. `{kubernetes.io/arch: amd64}`. Off NRP, use it with `node_affinity: none`: the GPU-avoidance label can be on every node of another cluster |
 | `public_bucket` | `true` | `true` adds the setup-bucket step, which makes the bucket public-read and sets CORS. `false` leaves the step out of the files, the ConfigMap and the run order; the bucket must already exist |
