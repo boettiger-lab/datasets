@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **On NRP, chunked raster and mdim hex fan-outs run at `opportunistic`** (#395). A build chunked below h0 (`--chunk-resolution`) runs many pods of a few minutes each. They had default priority with the 32Gi default `--hex-memory`, which NRP's usage policy holds to a request close to measured use: a measured run of this shape peaked at 5.3 GB. The planner's estimate (0.6 GiB there) is a floor, so it cannot size the pods instead. The hex Job of such a build now gets the profile's new `short_unit_priority_class`, `opportunistic` in the `nrp` profile and with no profile. A preempted chunk costs little to redo, and preemption does not count against a chunk's retries. The class applies only when neither `--priority-class` nor the profile's `priority_class` names one; `--priority-class ''` keeps default priority. h0-level hex pods, which run for hours, keep default priority (#201), as do vector builds and every other step. Armada jobs are unchanged. A profile other than `nrp` gets the setting only by naming it, because a class the cluster lacks fails every pod at admission. The generator prints the hex pods' priority.
 
+### Fixed
+- **Convert reads a geometry column of any name** (#375). DuckDB 2.0 types a geometry column with its CRS, `GEOMETRY('EPSG:4326')`, and convert matched the type `GEOMETRY` exactly. It then guessed the column by name, so a source whose column is not named `geom`, `geometry` or `shape` failed with `Binder Error: Column "geom" in EXCLUDE list not found`. This covered every FileGDB written by GDAL (`wkb_geometry`) and GeoPackages with `the_geom`. The column now keeps the source's name, as it did before DuckDB 2.0.
+
 ## [0.22.3] - 2026-12-28
 
 ### Fixed

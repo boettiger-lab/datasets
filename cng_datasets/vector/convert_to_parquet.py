@@ -760,9 +760,12 @@ def get_geometry_column(source_url: str, layer: Optional[str] = None, verbose: b
 
         columns = con.execute(query).fetchall()
 
-        # First pass: proper GEOMETRY column
+        # First pass: proper GEOMETRY column. DuckDB 2.0 types it with its CRS,
+        # GEOMETRY('EPSG:4326'), so match the prefix. An exact match missed
+        # every such column and fell back to the names below, so a source whose
+        # column is named otherwise (wkb_geometry, the_geom) failed (#375).
         for col_name, col_type, *_ in columns:
-            if col_type == 'GEOMETRY':
+            if str(col_type).upper().startswith('GEOMETRY'):
                 if verbose:
                     print(f"  Detected geometry column: {col_name}")
                 return col_name, False
