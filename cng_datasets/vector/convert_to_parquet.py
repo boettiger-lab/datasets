@@ -370,7 +370,7 @@ def _store_s3_url(url: str) -> Optional[str]:
     parsed = urlparse(url)
     hosts = {_endpoint_host(os.environ.get("AWS_PUBLIC_ENDPOINT") or "s3-west.nrp-nautilus.io"),
              _endpoint_host(os.environ.get("AWS_S3_ENDPOINT"))}
-    key = parsed.path.lstrip("/")
+    key = parsed.path.strip("/")
     if parsed.netloc.lower() in hosts and "/" in key:
         return f"s3://{key}"
     return None
