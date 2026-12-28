@@ -227,7 +227,9 @@ class _DataCoverage:
         # GDAL reads an unwritten tile as the band's nodata, or 0 without one.
         unwritten = band.GetNoDataValue()
         unwritten = 0.0 if unwritten is None else unwritten
-        if not any(v == unwritten for v in nodata_values):
+        # NaN equals nothing, itself included; a NaN-nodata COG is common (#394).
+        if not any(v == unwritten or (math.isnan(v) and math.isnan(unwritten))
+                   for v in nodata_values):
             return None, (f"unwritten tiles read as {unwritten:g}, which is not "
                           f"among the nodata values {list(nodata_values)}")
         flags, _ = band.GetDataCoverageStatus(0, 0, min(ds.RasterXSize, 1),
@@ -1227,6 +1229,26 @@ def _parse_nodata_values(nodata) -> List[float]:
     return [float(x) for x in items]
 
 
+def _undeclared_float_nodata(path: str, band: Optional[int] = None) -> bool:
+    """Whether *path* is floating point and declares no NoData value.
+
+    Such a source usually marks missing data with NaN. Undeclared, NaN takes
+    part in overview resampling, so one NaN in an AVERAGE window makes the
+    whole overview pixel NaN, and a low-zoom map shows holes over land (#394).
+    """
+    ds = gdal.Open(path)
+    if ds is None:
+        return False
+    b = ds.GetRasterBand(band or 1)
+    return (b.DataType in (gdal.GDT_Float32, gdal.GDT_Float64)
+            and b.GetNoDataValue() is None)
+
+
+def _nan_nodata_note(path: str) -> None:
+    print(f"  {path} is floating point and declares no NoData: treating NaN as "
+          f"NoData, so overviews skip it (#394). Pass --nodata to choose another value.")
+
+
 def _fmt_gdal(value: float) -> str:
     """Format a nodata value for a CLI/SQL string.
 
@@ -2128,6 +2150,10 @@ def create_mosaic_cog(
             warp_kwargs["xRes"] = target_resolution
             warp_kwargs["yRes"] = target_resolution
         primary_nodata = nodata_values[0] if nodata_values else None
+        first = next(iter(crs_groups.values()))[0]
+        if primary_nodata is None and _undeclared_float_nodata(first, band):
+            _nan_nodata_note(first)
+            primary_nodata = float("nan")
         build_vrt_opts = {}
         if primary_nodata is not None:
             # A band carries one nodata value; declare the primary here and
@@ -2800,6 +2826,9 @@ class RasterProcessor:
         # -9999/-1111) survived as "valid" classes into the hex step.
         nodata_values = self.nodata_values
         primary_nodata = nodata_values[0] if nodata_values else None
+        if primary_nodata is None and _undeclared_float_nodata(self.input_path, self.band):
+            _nan_nodata_note(self.input_path)
+            primary_nodata = float("nan")
 
         workdir = tempfile.mkdtemp(prefix="create_cog_")
         try:
@@ -3929,11 +3958,12 @@ class RasterProcessor:
                     )
             parent_sql = ', ' + ', '.join(parent_exprs) if parent_exprs else ''
 
-            if self.nodata_values:
-                vals = ", ".join(_fmt_gdal(v) for v in self.nodata_values)
-                where_clause = f"WHERE Z NOT IN ({vals})"
-            else:
-                where_clause = ""
+            # NaN is no SQL literal, and NOT IN never matches it (#394)
+            numbers = [v for v in self.nodata_values if not math.isnan(v)]
+            excluded = [f"Z NOT IN ({', '.join(_fmt_gdal(v) for v in numbers)})"] if numbers else []
+            if len(numbers) < len(self.nodata_values):
+                excluded.append("NOT isnan(Z)")
+            where_clause = f"WHERE {' AND '.join(excluded)}" if excluded else ""
 
             output_path = self._chunk_output_path(chunk_cell, h0_cell)
             if not _is_remote_path(output_path):

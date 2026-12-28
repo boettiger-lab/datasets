@@ -132,6 +132,19 @@ class TestThumbnail:
         assert tuple(img[90, 10]) == (0, 0, 255, 255)
         assert img[90, 90, 3] == 0
 
+    @pytest.mark.parametrize("declared", [False, True])
+    def test_nan_pixels_are_transparent(self, tmp_path, declared):
+        """NaN, declared as NoData or not, used to crash the ramp (#392)."""
+        data = np.random.default_rng(0).random((512, 512)).astype(np.float32)
+        data[:, :200] = np.nan
+        path = _tif(tmp_path / "nan.tif", data, nodata=np.nan if declared else None)
+        r = cog_render(path)
+        img = _png(thumbnail_png(path, r, size=256))
+        assert img.shape == (256, 256, 4)
+        assert (img[:, :95, 3] == 0).all()
+        assert (img[:, 105:, 3] == 255).all()
+        assert len({tuple(p) for p in img[:, 105:, :3].reshape(-1, 3)}) > 20
+
     def test_thumbnail_key(self):
         assert thumbnail_key("lc/nlcd-2001-cog.tif") == "lc/nlcd-2001-cog.thumbnail.png"
         assert thumbnail_key("x.tiff") == "x.thumbnail.png"

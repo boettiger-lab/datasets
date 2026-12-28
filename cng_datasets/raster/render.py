@@ -156,7 +156,8 @@ def ramp_stops(name: str) -> Optional[List[str]]:
 def _ramp(values: np.ndarray, stops_hex: List[str]) -> np.ndarray:
     """RGB along ``stops_hex`` for values in 0..1."""
     stops = np.array([[int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in stops_hex], dtype=float)
-    pos = np.clip(values, 0, 1) * (len(stops) - 1)
+    # NaN has no place on the ramp, and its index cast is INT64_MIN (#392)
+    pos = np.clip(np.nan_to_num(values, nan=0.0), 0, 1) * (len(stops) - 1)
     i = np.minimum(np.floor(pos).astype(int), len(stops) - 2)
     f = (pos - i)[..., None]
     return (stops[i] * (1 - f) + stops[i + 1] * f).round().astype(np.uint8)
@@ -194,7 +195,8 @@ def thumbnail_png(path: str, render: Dict, size: int = THUMBNAIL_SIZE) -> bytes:
         scale, offset = band.GetScale() or 1.0, band.GetOffset() or 0.0
         lo, hi = render["rescale"][0]
         real = data * scale + offset
-        rgba[..., :3] = _ramp((real - lo) / (hi - lo), stops)
+        # Only valid pixels are drawn; NaN, declared or not, stays transparent (#392)
+        rgba[valid, :3] = _ramp((real[valid] - lo) / (hi - lo), stops)
         rgba[..., 3] = np.where(valid, 255, 0)
     mem = gdal.GetDriverByName("MEM").Create("", tw, th, 4, gdal.GDT_Byte)
     for i in range(4):
