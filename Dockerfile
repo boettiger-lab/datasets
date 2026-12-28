@@ -84,8 +84,15 @@ found = {
 }
 print(f"gdal-config {gdal_version}: {found}")
 print(f"geos-config {geos_version}: shapely {shapely.geos_version_string}")
-# A development GDAL reports "3.14.0dev-<commit>" where gdal-config says "3.14.0dev".
-bad = {k: v for k, v in found.items() if v.split("-")[0] != gdal_version}
+# Compare the X.Y.Z release only. A pre-release build labels it inconsistently:
+# a development GDAL reports "3.14.0dev-<commit>" where gdal-config says
+# "3.14.0dev", and the 3.14.0beta2 library ships a gdal-config that still says
+# "3.14.0dev" (#400). A binding with its own GDAL differs in the number itself.
+import re
+def release(v):
+    m = re.match(r"\d+\.\d+\.\d+", v)
+    return m.group(0) if m else v
+bad = {k: v for k, v in found.items() if release(v) != release(gdal_version)}
 if bad or shapely.geos_version_string != geos_version:
     raise SystemExit(f"bindings disagree with the system libraries: {bad}")
 EOF
