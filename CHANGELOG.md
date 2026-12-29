@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.9] - 2026-12-29
+
 ### Added
 - **PMTiles feature count against the GeoParquet** (#416). `cng-datasets pmtiles-features <pmtiles> --parquet <url> --zoom Z --enforce-zoom Z` reads the distinct `_cng_fid` in the tiles at each zoom, anti-joins them with the GeoParquet, and logs every missing feature with its geometry type and area. It exits non-zero if an enforced zoom misses a point, a line or a polygon of at least `--min-area-m2` (default 5): smaller polygons can collapse to zero area on the tile grid. `workflow` runs it before the PMTiles are uploaded, from the merge of a chunked build or the single-pod job. `--pmtiles-feature-check enforce|report|off` sets the mode, and `--pmtiles-min-area-m2` the threshold. The default is `enforce` with `--pmtiles-no-drop` and `off` otherwise. This replaces the hand-rolled merge gate of SchmidtDSE/geo-workflows#1104.
 
@@ -529,6 +531,7 @@ First release published to PyPI (`pip install cng-datasets`) via trusted publish
 - Resolution override behavior with helpful messages
 - Memory efficiency for large polygon processing
 
+[0.22.9]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.9
 [0.22.8]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.8
 [0.22.7]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.7
 [0.22.6]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.6
