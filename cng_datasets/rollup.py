@@ -222,7 +222,7 @@ def _rollup(con, hex_dir, output_dir, res, h0, group_column, unions, where, valu
         os.makedirs(os.path.dirname(out), exist_ok=True)
     from .provenance import kv_metadata_sql
     order = ", ".join(([_quote(label)] if label else []) + [_quote(par)])
-    con.execute(f"CREATE OR REPLACE TEMP VIEW out AS SELECT * EXCLUDE (_fam) FROM r")
+    con.execute("CREATE OR REPLACE TEMP VIEW out AS SELECT * EXCLUDE (_fam) FROM r")
     con.execute(f"COPY (SELECT * FROM out ORDER BY {order}) TO '{out}' "
                 f"(FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 100000{kv_metadata_sql()})")
     rows = con.execute("SELECT count(*) FROM out").fetchone()[0]

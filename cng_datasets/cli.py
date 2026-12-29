@@ -794,7 +794,8 @@ def _add_rollup_options(parser, prefix: str) -> None:
 
 def _rollup_options(args, prefix: str) -> dict:
     from .rollup import parse_unions
-    get = lambda name: getattr(args, f"{prefix}{name}")
+    def get(name):
+        return getattr(args, f"{prefix}{name}")
     frac = get("fraction_column")
     return dict(group_column=get("group_column"), unions=parse_unions(get("union")),
                 where=get("where"), value_column=get("value_column"),
