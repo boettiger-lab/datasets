@@ -183,17 +183,17 @@ class TestVectorAndGapfill:
     @pytest.mark.timeout(30)
     def test_vector_bundles_only_when_asked(self, tmp_path, monkeypatch):
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
-        generate_dataset_workflow(dataset_name="v", source_url=FIXTURE_URL, bucket="b",
+        generate_dataset_workflow(dataset_name="vec", source_url=FIXTURE_URL, bucket="b",
                                   output_dir=str(tmp_path / "plain"), h3_resolution=10,
                                   backend="armada")
-        spec = tmp_path / "plain" / "armada-v-hex.json"
+        spec = tmp_path / "plain" / "armada-vec-hex.json"
         assert len(yaml.safe_load(Path(armada_hex_from_plan(str(spec), chunks=10)[0])
                                   .read_text())["jobs"]) == 10
 
-        generate_dataset_workflow(dataset_name="v", source_url=FIXTURE_URL, bucket="b",
+        generate_dataset_workflow(dataset_name="vec", source_url=FIXTURE_URL, bucket="b",
                                   output_dir=str(tmp_path / "k4"), h3_resolution=10,
                                   backend="armada", chunks_per_job=4)
-        spec = tmp_path / "k4" / "armada-v-hex.json"
+        spec = tmp_path / "k4" / "armada-vec-hex.json"
         files = armada_hex_from_plan(str(spec), chunks=10)
         assert len(yaml.safe_load(Path(files[0]).read_text())["jobs"]) == 3
         files = armada_hex_from_plan(str(spec), chunks=10, chunks_per_job=1)
