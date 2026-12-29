@@ -481,6 +481,15 @@ def main():
                                       "no tile size or feature limit. Applies to the parts of a chunked "
                                       "build, or every zoom of a single-pod one; dense tiles grow past "
                                       "500 KB instead of losing features (#383)")
+    workflow_parser.add_argument("--pmtiles-feature-check", choices=["enforce", "report", "off"],
+                                 default=None,
+                                 help="Count the distinct _cng_fid in the tiles against the GeoParquet "
+                                      "before publishing (#416). enforce fails the step if the max zoom "
+                                      "misses a feature that is not a polygon sliver. Default: enforce "
+                                      "with --pmtiles-no-drop, otherwise off")
+    workflow_parser.add_argument("--pmtiles-min-area-m2", type=float, default=None, metavar="M2",
+                                 help="With the feature check: a missing polygon smaller than this is a "
+                                      "sliver the tile grid erased, logged but not failed (default 5)")
     workflow_parser.add_argument("--pmtiles-storage", type=str, default="50Gi",
                                  help="With --pmtiles-chunks: ephemeral storage per PMTiles pod (default: 50Gi)")
     workflow_parser.add_argument("--backend", choices=["k8s", "armada"], default="k8s", help="Job backend: 'k8s' for standard Kubernetes Jobs (default), 'armada' for Armada queue submission")
@@ -695,6 +704,24 @@ def main():
     check_pm_parser.add_argument("source", help="Path / http(s):// / s3:// to a .pmtiles archive")
     check_pm_parser.add_argument("--limit", type=int, default=None, metavar="BYTES",
                                  help="Tile size limit in bytes (default 500000, tippecanoe's)")
+
+    features_pm_parser = subparsers.add_parser(
+        "pmtiles-features",
+        help="Count the features in a PMTiles archive against its GeoParquet (#416)")
+    features_pm_parser.add_argument("source", help="Path / http(s):// / s3:// to a .pmtiles archive")
+    features_pm_parser.add_argument("--parquet", required=True, help="The GeoParquet the tiles were built from")
+    features_pm_parser.add_argument("--zoom", type=int, action="append", default=[], metavar="Z",
+                                    help="A zoom to count (repeatable)")
+    features_pm_parser.add_argument("--enforce-zoom", type=int, action="append", default=[], metavar="Z",
+                                    help="A zoom that must hold every feature but polygon slivers; "
+                                         "exits non-zero otherwise (repeatable)")
+    features_pm_parser.add_argument("--min-area-m2", type=float, default=None, metavar="M2",
+                                    help="Missing polygons smaller than this are slivers: logged, "
+                                         "not failed (default 5)")
+    features_pm_parser.add_argument("--id-field", default="_cng_fid", help="The feature id attribute")
+    features_pm_parser.add_argument("--layer", default=None, help="Only this vector layer")
+    features_pm_parser.add_argument("--workers", type=int, default=None,
+                                    help="Processes decoding a local archive (default: the pod's CPUs)")
 
     checksums_parser = subparsers.add_parser(
         "checksums",
@@ -1174,6 +1201,8 @@ def _dispatch(args):
             pmtiles_columns=([c for c in args.pmtiles_columns.split(",") if c.strip()]
                              if args.pmtiles_columns else None),
             pmtiles_no_drop=args.pmtiles_no_drop,
+            pmtiles_feature_check=args.pmtiles_feature_check,
+            pmtiles_min_area_m2=args.pmtiles_min_area_m2,
             pmtiles_storage=args.pmtiles_storage,
             profile=args.profile,
             s3_endpoint=args.s3_endpoint,
@@ -1301,6 +1330,15 @@ def _dispatch(args):
             print(f"  ⚠ largest: tile id {tile_id} at z{zoom}, {size:,} bytes. These tiles are "
                   f"kept whole, so no features are lost, but they render slowly. Raise "
                   f"--pmtiles-split-zoom or use fewer --pmtiles-chunks.")
+
+    elif args.command == "pmtiles-features":
+        from .vector.pmtiles_features import check_features, DEFAULT_MIN_AREA_M2
+        if not args.zoom and not args.enforce_zoom:
+            parser.error("pmtiles-features needs at least one --zoom or --enforce-zoom")
+        check_features(args.source, args.parquet, args.zoom, enforce=args.enforce_zoom,
+                       min_area_m2=(DEFAULT_MIN_AREA_M2 if args.min_area_m2 is None
+                                    else args.min_area_m2),
+                       id_field=args.id_field, layer=args.layer, workers=args.workers)
 
     elif args.command == "checksums":
         from .storage.checksums import write_checksums
