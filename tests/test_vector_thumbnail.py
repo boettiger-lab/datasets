@@ -190,17 +190,17 @@ def _line_style():
 
 
 class TestLongLine:
+    @pytest.mark.timeout(60)
     def test_lines_simplify_without_preserving_topology(self, track):
+        """About 2 vertices a pass. Preserving topology keeps far more on a line
+        that crosses itself, and is too slow on this one to run here (#408)."""
         from cng_datasets.vector.thumbnail import _simplified_sql
         con = duckdb.connect()
         con.execute("LOAD spatial")
         tol = 2.0 / 512 / 2                       # half a pixel of the track's frame, in degrees
-        kept, kept_topology = con.execute(
-            f"SELECT ST_NPoints({_simplified_sql('geom', tol)}), "
-            f"ST_NPoints(ST_SimplifyPreserveTopology(geom, {tol})) FROM '{track}'").fetchall()[0]
-        print(f"kept {kept:,}; preserving topology {kept_topology:,} of 300,000")
-        assert kept < 15_000                      # about 2 vertices a pass
-        assert kept_topology > 3 * kept           # what made the buffer run away
+        kept = con.execute(f"SELECT ST_NPoints({_simplified_sql('geom', tol)}) FROM '{track}'").fetchall()[0][0]
+        print(f"kept {kept:,} of 300,000 vertices")
+        assert kept < 15_000
 
     def test_small_polygons_still_preserve_topology(self):
         from cng_datasets.vector.thumbnail import _simplified_sql
