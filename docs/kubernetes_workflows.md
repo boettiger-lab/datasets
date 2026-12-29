@@ -73,6 +73,25 @@ The merge passes `-pk` on purpose. Without it, `tile-join` drops any merged tile
 
 Inputs with `--no-spatial-order` still work, but their row ranges are not compact, so neighbouring parts overlap more and oversized tiles are more likely.
 
+### PMTiles zooms, attributes and lossless high zooms
+
+These options apply to the single-pod job and to chunked builds (#383):
+
+| Option | Effect |
+|--------|--------|
+| `--pmtiles-max-zoom Z` | Highest zoom. Default: H3 resolution + 3 (z13 at resolution 10) |
+| `--pmtiles-min-zoom Z` | Lowest zoom (default 0). In a chunked build, setting it to the split zoom leaves out the overview, and the merge joins the parts alone. The split zoom defaults to the min zoom when that is above 7 |
+| `--pmtiles-columns a,b,c` | The attributes the tiles carry, passed to `ogr2ogr -select`. `_cng_fid` is always kept so tiles still join to the GeoParquet and the hex |
+| `--pmtiles-no-drop` | Keep every feature: tippecanoe runs with `--no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction` in place of `--coalesce-densest-as-needed --drop-densest-as-needed`. In a chunked build it applies to the parts; the overview still drops, since a lossless low zoom of a dense layer cannot be tiled |
+
+By default tippecanoe keeps each tile under 500 KB by dropping and coalescing features in the densest tiles. Some layers must be complete at high zooms. Statewide parcels with ~185 attributes lost parcels at z14 this way. For a layer like that, build a high-zoom-only lossless tileset, and expect `pmtiles-check` to report tiles over 500 KB:
+
+```bash
+cng-datasets workflow ... --pmtiles-chunks 50 \
+  --pmtiles-min-zoom 12 --pmtiles-max-zoom 16 \
+  --pmtiles-columns apn,owner,land_use --pmtiles-no-drop
+```
+
 The plan step runs only when chunks are planned by cells (the default). With `--chunk-size` the hex Job is cut into a fixed number of features per chunk and there is no plan step. When there is a plan, the hex manifest holds only an upper bound on completions and the orchestrator resizes it to the plan, so always apply the hex step through `workflow.yaml` rather than on its own.
 
 ### Raster and mdim pipelines
