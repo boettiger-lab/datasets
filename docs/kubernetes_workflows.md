@@ -268,12 +268,26 @@ s3://bucket/
 ├── <dataset>.checksums.json  # size and checksum of each output (see Sizes and checksums)
 ├── <dataset>.usage.json      # what the hex pods used, and the build's shape
 └── <dataset>/
-    └── hex/                  # H3-indexed parquet, partitioned by h0
-        ├── h0=<cell>/data_0.parquet   # <cell> is the h0 cell id as an integer
-        └── ...
+    ├── hex/                  # H3-indexed parquet, partitioned by h0
+    │   ├── h0=<cell>/data_0.parquet   # <cell> is the h0 cell id as an integer
+    │   └── ...
+    ├── rollup-h<R>/          # with --rollup-resolution: the hex summarised to resolution R
+    │   └── h0=<cell>/data_0.parquet
+    └── rollup-h<R>.stac-asset.json
 ```
 
 Hex files carry one column per resolution (`h10`, `h9`, `h8`, `h0`) alongside the feature id. The GeoParquet and hex files record the cng-datasets and DuckDB versions that built them in their Parquet key-value metadata.
+
+### Coarse rollups
+
+A hex file holds one row per native cell, so a query that joins at a coarser resolution reads every native row and groups them itself: 66.8 M h8 rows reduced to 1.38 M h6 cells for one layer, about 5 s a query. `--rollup-resolution R[,R...]` on `workflow` or `raster-workflow` adds a step after the hex (and after repartition or merge) that stores that reduction once, per h0 partition, at `s3://bucket/<dataset>/rollup-h<R>/h0=<cell>/data_0.parquet` (#391). Measured queries ran 10-14x faster with identical results.
+
+- **Coverage** (the default, for polygon and categorical layers): one row per coarse cell and group, with `n_h<native>` the native cells the group touches, `covered_km2` the area covered and `covered_share` that area over the summed area of the cell's native children. A layer with `cover_frac` (or raster `frac`) counts each native cell by its fraction. Overlapping features of one group combine in a native cell by `--rollup-cover-combine`: `max` (default; exact when features nest, such as protected areas) or `sum`, capped at 1 (exact when they do not overlap, such as wetland types).
+- **Sum** (`--rollup-value-column V`, for numeric layers): the sum of V over the native cells, NaN skipped, with `n_h<native>` the cells summed.
+
+Rows are grouped by `--rollup-group-column COL` (one row per value) and each `--rollup-union NAME=WHERE` (one row for the records matching WHERE, e.g. `All=TRUE`), labelled in a `rollup_group` column (`--rollup-label-column` renames it). A union does not add across groups, because overlapping features are counted once, so a combined group is its own row. With neither option there is one row per cell over the whole layer. `--rollup-where SQL` filters the hex rows first.
+
+The Job has one index per h0 cell (122), each a short pod rolling up one partition; a partition the layer does not have exits at once. Before writing, each pod checks that every group's rows hold exactly its records' native cells (or sum to their total), and that shares lie in [0, 1]. Each also writes `s3://bucket/<dataset>/rollup-h<R>.stac-asset.json`, a STAC asset to copy into the collection: href, `h3:native_resolution`, `table:columns` and a description with an example join. The rollups are in the checksums. `cng-datasets rollup` runs the same step by hand, for one partition (`--h0` or `--index`). Rollups of a `--years` raster build are not yet supported.
 
 ### Hex partitions in STAC
 
