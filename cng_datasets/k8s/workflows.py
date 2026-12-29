@@ -1015,6 +1015,8 @@ def generate_dataset_workflow(
     pmtiles_min_zoom: Optional[int] = None,
     pmtiles_columns: Optional[List[str]] = None,
     pmtiles_no_drop: bool = False,
+    pmtiles_feature_check: Optional[str] = None,
+    pmtiles_min_area_m2: Optional[float] = None,
     pmtiles_storage: str = "50Gi",
     backend: str = "k8s",
     armada_priority_class: Optional[str] = None,
@@ -1139,6 +1141,14 @@ def generate_dataset_workflow(
         pmtiles_no_drop: Lossless high zooms: tippecanoe drops and coalesces
             no feature and lifts its tile size and feature limits, in the parts
             of a chunked build or every zoom of a single-pod one (#383).
+        pmtiles_feature_check: ``"enforce"``, ``"report"`` or ``"off"``: count
+            the distinct ``_cng_fid`` in the tiles against the GeoParquet before
+            the PMTiles are published (#416). Default: enforce with
+            pmtiles_no_drop, else off. Enforce fails the step if the max zoom
+            misses a feature that is not a polygon sliver.
+        pmtiles_min_area_m2: With the feature check, a missing polygon smaller
+            than this is a sliver the tile grid erased: logged, not failed
+            (default 5).
         pmtiles_storage: With pmtiles_chunks, ephemeral storage for each
             PMTiles pod (default 50Gi, the house norm).
         source_url: (Deprecated) Use source_urls instead. Kept for backwards compatibility.
@@ -1275,12 +1285,14 @@ def generate_dataset_workflow(
             storage=pmtiles_storage, s3_dataset=dataset_name, config=config,
             h3_resolution=h3_resolution, max_zoom=pmtiles_max_zoom,
             split_zoom=pmtiles_split_zoom, min_zoom=pmtiles_min_zoom,
-            columns=pmtiles_columns, no_drop=pmtiles_no_drop)
+            columns=pmtiles_columns, no_drop=pmtiles_no_drop,
+            feature_check=pmtiles_feature_check, min_area_m2=pmtiles_min_area_m2)
     else:
         if pmtiles_split_zoom is not None:
             raise ValueError("--pmtiles-split-zoom applies only with --pmtiles-chunks.")
         _generate_pmtiles_job(manager, k8s_name, None, bucket, output_path, git_repo, memory=pmtiles_memory, s3_dataset=dataset_name, config=config, h3_resolution=h3_resolution, max_zoom=pmtiles_max_zoom,
-                              min_zoom=pmtiles_min_zoom, columns=pmtiles_columns, no_drop=pmtiles_no_drop)
+                              min_zoom=pmtiles_min_zoom, columns=pmtiles_columns, no_drop=pmtiles_no_drop,
+                              feature_check=pmtiles_feature_check, min_area_m2=pmtiles_min_area_m2)
 
     print(f"  H3 resolution: {h3_resolution}")
     print(f"  Parent resolutions: {parent_resolutions}")
@@ -3116,6 +3128,29 @@ def _pmtiles_select(columns: Optional[List[str]]) -> str:
     return f" -select {shlex.quote(','.join(cols))}"
 
 
+def _pmtiles_feature_check_sh(mode: Optional[str], no_drop: bool, pmtiles: str,
+                              parquet_url: str, lossless_zoom: int, top_zoom: int,
+                              min_area_m2: Optional[float]) -> str:
+    """The shell line that counts the tiles' features against the GeoParquet
+    (#416), or "" when the check is off. The default is to enforce it on a
+    lossless build and leave it out otherwise: a build that drops features
+    loses some by design, and the check decodes every tile at two zooms."""
+    if mode is None:
+        mode = "enforce" if no_drop else "off"
+    if mode not in ("enforce", "report", "off"):
+        raise ValueError(f"--pmtiles-feature-check must be enforce, report or off, got {mode!r}")
+    if mode == "off":
+        if min_area_m2 is not None:
+            raise ValueError("--pmtiles-min-area-m2 applies only with the feature check.")
+        return ""
+    zooms = " ".join(f"--zoom {z}" for z in sorted({lossless_zoom, top_zoom}))
+    enforce = f" --enforce-zoom {top_zoom}" if mode == "enforce" else ""
+    area = f" --min-area-m2 {float(min_area_m2)!r}" if min_area_m2 is not None else ""
+    return (f"# Count the tiles' features against the GeoParquet before publishing (#416).\n"
+            f"cng-datasets pmtiles-features {pmtiles} --parquet {parquet_url} "
+            f"{zooms}{enforce}{area}\n")
+
+
 # Shell that prepares the environment for tippecanoe, shared by the single-pod
 # PMTiles job and the chunked parts and overview (#83).
 _TIPPECANOE_SETUP_SH = """# TIPPECANOE_MAX_THREADS must be a power of 2; Kubernetes nodes can expose
@@ -3140,7 +3175,8 @@ ulimit -n 65536 || true
 
 def _generate_pmtiles_job(manager, dataset_name, source_url, bucket, output_path, git_repo, memory="8Gi", s3_dataset=None, config: ClusterConfig = None, h3_resolution: Optional[int] = None, max_zoom: Optional[int] = None,
                           min_zoom: Optional[int] = None, columns: Optional[List[str]] = None,
-                          no_drop: bool = False):
+                          no_drop: bool = False, feature_check: Optional[str] = None,
+                          min_area_m2: Optional[float] = None):
     """Generate PMTiles job.
 
     Uses the optimized GeoParquet from convert job as input (includes ID column).
@@ -3150,6 +3186,10 @@ def _generate_pmtiles_job(manager, dataset_name, source_url, bucket, output_path
     low_zoom, top_zoom = _pmtiles_zooms(h3_resolution, max_zoom, min_zoom)
     select = _pmtiles_select(columns)
     drop_flags = _TIPPECANOE_NO_DROP_FLAGS if no_drop else _TIPPECANOE_DROP_FLAGS
+    s3_dataset_name = s3_dataset or dataset_name
+    feature_check_sh = _pmtiles_feature_check_sh(
+        feature_check, no_drop, "/tmp/$DATASET.pmtiles",
+        f"s3://{bucket}/{s3_dataset_name}.parquet", low_zoom, top_zoom, min_area_m2)
     s3_dataset = s3_dataset or dataset_name
     # Use the converted geoparquet instead of original source. Read it with a
     # signed /vsis3/ request through the pod's own S3 settings (AWS_S3_ENDPOINT,
@@ -3190,7 +3230,7 @@ ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq{select} /tmp/$DATASET.geo
 # polygons tile identically. The drop flags bound tile size, unless the build
 # is lossless (--pmtiles-no-drop, #383).
 tippecanoe -o /tmp/$DATASET.pmtiles -l $DATASET -r1 {drop_flags} -Z {low_zoom} -z {top_zoom} --force /tmp/$DATASET.geojsonl
-
+{feature_check_sh}
 # Upload to S3 using rclone
 rclone copy /tmp/$DATASET.pmtiles {config.rclone_remote}:{bucket}/{s3_parent_dir}
 rm /tmp/$DATASET.geojsonl /tmp/$DATASET.pmtiles
@@ -3237,7 +3277,9 @@ def _generate_pmtiles_chunked_jobs(manager, dataset_name, bucket, output_path, c
                                    retries: int = DEFAULT_HEX_RETRIES,
                                    min_zoom: Optional[int] = None,
                                    columns: Optional[List[str]] = None,
-                                   no_drop: bool = False):
+                                   no_drop: bool = False,
+                                   feature_check: Optional[str] = None,
+                                   min_area_m2: Optional[float] = None):
     """Generate the three jobs of a chunked PMTiles build (#83).
 
     * ``<name>-pmtiles-parts``: an indexed Job. Pod *i* tiles the *i*-th of
@@ -3276,6 +3318,10 @@ def _generate_pmtiles_chunked_jobs(manager, dataset_name, bucket, output_path, c
             f"the parts z{split_zoom}..z{top_zoom}.")
     overview_wanted = split_zoom > low_zoom
     select = _pmtiles_select(columns)
+    # The parts' lowest zoom is the lowest one a lossless build keeps whole.
+    feature_check_sh = _pmtiles_feature_check_sh(
+        feature_check, no_drop, "/tmp/$DATASET.pmtiles", f"s3://{bucket}/{s3_dataset}.parquet",
+        split_zoom, top_zoom, min_area_m2)
     if chunks < 1:
         raise ValueError(f"--pmtiles-chunks must be at least 1, got {chunks}")
 
@@ -3402,6 +3448,7 @@ done
 # features and all, and still exits 0 (#83).
 tile-join -pk --force -o /tmp/$DATASET.pmtiles {overview_input}$PARTS
 {size_note}cng-datasets pmtiles-check /tmp/$DATASET.pmtiles
+{feature_check_sh}
 rclone copy /tmp/$DATASET.pmtiles {config.rclone_remote}:{bucket}/{s3_parent_dir}
 rclone purge {parts_dir}
 """

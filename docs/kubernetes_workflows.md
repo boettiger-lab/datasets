@@ -92,6 +92,8 @@ cng-datasets workflow ... --pmtiles-chunks 50 \
   --pmtiles-columns apn,owner,land_use --pmtiles-no-drop
 ```
 
+A lossless build also checks itself before it publishes (#416). After tiling, `cng-datasets pmtiles-features` reads the distinct `_cng_fid` in the tiles at the lowest lossless zoom and the max zoom, then anti-joins them with the GeoParquet. In a chunked build the lowest lossless zoom is the split zoom; in a single-pod build it is the min zoom. Every missing feature is logged with its geometry type and area. The step fails if the max zoom misses a point, a line or a polygon of 5 m² or more. A smaller polygon can collapse to zero area on the tile grid, and tippecanoe drops it whatever its flags; the CA parcels had 12 such slivers, from 0.03 to 4.1 m². `--pmtiles-min-area-m2` moves that threshold. `--pmtiles-feature-check report` counts without failing, which on a build that drops features measures how much it dropped. `off` skips the check. The default is `enforce` with `--pmtiles-no-drop` and `off` otherwise. The decoder reads about 70,000 features a second per worker, so a statewide parcel layer takes a few minutes per zoom.
+
 The plan step runs only when chunks are planned by cells (the default). With `--chunk-size` the hex Job is cut into a fixed number of features per chunk and there is no plan step. When there is a plan, the hex manifest holds only an upper bound on completions and the orchestrator resizes it to the plan, so always apply the hex step through `workflow.yaml` rather than on its own.
 
 ### Raster and mdim pipelines
