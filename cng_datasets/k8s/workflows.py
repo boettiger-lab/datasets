@@ -18,6 +18,8 @@ from ..duckdb_memory import to_duckdb_memory_limit
 from .jobs import K8sJobManager
 from .armada import (
     convert_workflow_to_armada,
+    check_chunks_per_job,
+    CHUNKS_PER_JOB_ANNOTATION,
     resolve_armada_priority_class,
     DEFAULT_ARMADA_PRIORITY_CLASS,
 )
@@ -29,12 +31,13 @@ _CONFIG_KEYS = {
     "namespace", "armada_queue", "armada_max_cpu", "armada_max_memory",
     "s3_https", "armada_lookout_url", "armada_requeues_preempted",
     "public_bucket", "node_selector", "short_unit_priority_class",
+    "armada_chunks_per_job",
 }
 
-# Settings that name an object only one cluster has. A profile that leaves
-# one out gets it empty, not NRP's value: a priorityClassName the cluster
-# lacks makes every pod fail admission (#395).
-_CLUSTER_OBJECT_KEYS = {"short_unit_priority_class"}
+# Settings that suit only NRP, with the value a profile that leaves them out
+# gets instead of NRP's. A priorityClassName the cluster lacks makes every pod
+# fail admission (#395); NRP's Armada pod rate limit is NRP's own (#393).
+_NRP_ONLY_FALLBACKS = {"short_unit_priority_class": "", "armada_chunks_per_job": 1}
 
 
 def _nodata_cli_value(nodata_value) -> Optional[str]:
@@ -140,8 +143,13 @@ class ClusterConfig:
     # what it uses, and the planner's estimate is only a floor (0.6 GiB
     # estimated against 5.3 GB measured in #395), so it cannot size the pod
     # instead. Long h0-level pods keep default priority (#201). A profile that
-    # does not set this gets "" (see _CLUSTER_OBJECT_KEYS).
+    # does not set this gets "" (see _NRP_ONLY_FALLBACKS).
     short_unit_priority_class: str = "opportunistic"
+    # Chunks each Armada job runs in turn, for a hex fan-out chunked below h0
+    # (#393). NRP limits Armada to 1 pod/s per queue after ~29k short jobs
+    # overloaded its control plane, and asks for jobs of 10+ minutes; a
+    # sub-h0 raster chunk runs 30-110 s, so 8 make one job of ~10 minutes.
+    armada_chunks_per_job: int = 8
     # Node affinity: "gpu-avoid" (default NRP rule) or "none" (disable)
     node_affinity: str = "gpu-avoid"
     # Labels every generated pod must run on, written as the pod's
@@ -249,8 +257,8 @@ def cluster_config_from_args(
     base: Dict[str, Any] = {}
     if profile is not None:
         base = load_profile(profile)
-        for key in _CLUSTER_OBJECT_KEYS:
-            base.setdefault(key, "")
+        for key, fallback in _NRP_ONLY_FALLBACKS.items():
+            base.setdefault(key, fallback)
 
     # Apply non-None CLI overrides on top of profile values
     for key, value in cli_overrides.items():
@@ -317,6 +325,29 @@ def short_unit_config(config: ClusterConfig, priority_class: Optional[str],
             and config.short_unit_priority_class):
         return replace(config, priority_class=config.short_unit_priority_class)
     return config
+
+
+def armada_chunks_per_job(config: ClusterConfig, chunks_per_job: Optional[int],
+                          short_units: bool) -> int:
+    """Chunks per Armada job for a hex fan-out (#393): *chunks_per_job* when
+    given (--chunks-per-job), else the profile's armada_chunks_per_job for a
+    fan-out of short units (chunked below h0), else 1."""
+    if chunks_per_job is not None:
+        return check_chunks_per_job(int(chunks_per_job))
+    return check_chunks_per_job(int(config.armada_chunks_per_job)) if short_units else 1
+
+
+def _record_chunks_per_job(manager, hex_yaml: Path, chunks_per_job: int) -> str:
+    """Record *chunks_per_job* on the generated hex Job, where every Armada
+    converter of it reads it (#393), and return the summary line."""
+    if chunks_per_job > 1:
+        job_spec = yaml.safe_load(hex_yaml.read_text())
+        job_spec["metadata"].setdefault("annotations", {})[
+            CHUNKS_PER_JOB_ANNOTATION] = str(chunks_per_job)
+        manager.save_job_yaml(job_spec, str(hex_yaml))
+        return (f"  Hex chunks per Armada job: {chunks_per_job}, run in turn "
+                f"(--chunks-per-job; keep a job well inside Armada's 6-hour limit)")
+    return "  Hex chunks per Armada job: 1 (--chunks-per-job bundles several)"
 
 
 def _hex_priority_line(hex_config: ClusterConfig, config: ClusterConfig, backend: str) -> str:
@@ -985,6 +1016,7 @@ def generate_dataset_workflow(
     backend: str = "k8s",
     armada_priority_class: Optional[str] = None,
     armada_queue: Optional[str] = None,
+    chunks_per_job: Optional[int] = None,
     hex_storage: str = "10Gi",
     repartition_storage: str = "50Gi",
     repartition_memory: str = "32Gi",
@@ -1300,6 +1332,11 @@ def generate_dataset_workflow(
                             pmtiles_chunked=pmtiles_chunks is not None)
 
     if backend == "armada":
+        # Vector chunk runtimes vary with the plan, so bundling is asked for,
+        # never defaulted (#393).
+        chunks_line = _record_chunks_per_job(
+            manager, output_path / f"{k8s_name}-hex.yaml",
+            armada_chunks_per_job(config, chunks_per_job, short_units=False))
         # A planned build's hex chunk count is known only once its plan step
         # has run, so its hex jobs are written then, from the plan (#373).
         deferred = None
@@ -1332,6 +1369,7 @@ def generate_dataset_workflow(
         print(f"\n✓ Generated Armada workflow for {dataset_name}")
         print(f"  Armada priority class: {effective_priority} "
               f"(override with --armada-priority-class)")
+        print(chunks_line)
         print(f"\nArmada files created in {output_dir}:")
         for f in armada_files:
             print(f"  - {Path(f).name}")
@@ -1450,6 +1488,7 @@ def generate_raster_workflow(
     backend: str = "k8s",
     armada_priority_class: Optional[str] = None,
     armada_queue: Optional[str] = None,
+    chunks_per_job: Optional[int] = None,
     # Cluster/storage configuration — all default to None so explicit values
     # can be distinguished from "not set" when merging with a profile.
     profile: Optional[str] = None,
@@ -1853,6 +1892,11 @@ def generate_raster_workflow(
     hex_profile_hint += "\n" + _hex_priority_line(hex_config, config, backend)
 
     if backend == "armada":
+        # A fan-out chunked below h0 runs short pods, which go several to an
+        # Armada job (#393). h0-level pods run for hours and stay one per job.
+        hex_profile_hint += "\n" + _record_chunks_per_job(
+            manager, output_path / f"{k8s_name}-hex.yaml",
+            armada_chunks_per_job(config, chunks_per_job, short_units=bool(chunk_resolution)))
         armada_files = convert_workflow_to_armada(
             k8s_yaml_dir=str(output_path),
             dataset_name=k8s_name,
@@ -2114,6 +2158,7 @@ def generate_mdim_workflow(
     backend: str = "k8s",
     armada_priority_class: Optional[str] = None,
     armada_queue: Optional[str] = None,
+    chunks_per_job: Optional[int] = None,
     profile: Optional[str] = None,
     s3_endpoint: Optional[str] = None,
     s3_public_endpoint: Optional[str] = None,
@@ -2328,6 +2373,10 @@ def generate_mdim_workflow(
           f"({what}), {len(inputs)} input(s), variables {', '.join(variables)}")
     print(_hex_priority_line(hex_config, config, backend))
     if backend == "armada":
+        print(_record_chunks_per_job(
+            manager, output_path / f"{k8s_name}-hex.yaml",
+            armada_chunks_per_job(config, chunks_per_job,
+                                  short_units=bool(chunk_resolution) and fan_out == "space")))
         files = convert_workflow_to_armada(
             k8s_yaml_dir=str(output_path), dataset_name=k8s_name,
             queue=armada_queue, priority_class=armada_priority_class,

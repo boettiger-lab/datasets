@@ -21,6 +21,15 @@ from pathlib import Path
 # Batches of this many share the step's job set, so they monitor as one.
 ARMADA_BATCH_SIZE = 500
 
+# Annotation on a generated indexed Job saying how many of its completion
+# indices each Armada job runs in turn (#393). The generator sets it, and every
+# converter of that Job reads it: the workflow's own conversion, `armada-hex`
+# for a planned vector build, and `gapfill`.
+CHUNKS_PER_JOB_ANNOTATION = "cng-datasets/armada-chunks-per-job"
+
+# The shells a bundled container may use, as `<shell> -c <script>`.
+_BUNDLE_SHELLS = {"bash", "sh", "/bin/bash", "/bin/sh", "/usr/bin/bash"}
+
 
 # Armada priority classes available on NRP, keyed by the shorthand accepted
 # by --armada-priority-class
@@ -187,6 +196,7 @@ def k8s_indexed_job_to_armada(
     indices: Optional[List[int]] = None,
     requeues_preempted: bool = False,
     warn: bool = True,
+    chunks_per_job: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Convert a k8s Indexed Job to multiple Armada jobs.
@@ -210,9 +220,14 @@ def k8s_indexed_job_to_armada(
         requeues_preempted: As for k8s_job_to_armada.
         warn: Print the dropped-retry warning. Off for all but the first of a
             step's batch files, so it is printed once.
+        chunks_per_job: Completion indices each Armada job runs in turn
+            (#393); None reads the Job's CHUNKS_PER_JOB_ANNOTATION, else 1.
+            One job per index puts one short pod per chunk on the queue, and
+            NRP rate-limits Armada pods (1 pod/s per queue) since a burst of
+            ~29k short jobs overloaded its control plane.
 
     Returns:
-        Armada submission dict with one job per expanded completion index
+        Armada submission dict with one job per bundle of completion indices
     """
     priority_class = resolve_armada_priority_class(priority_class)
     if priority_class is None:
@@ -236,10 +251,15 @@ def k8s_indexed_job_to_armada(
             )
         expand = sorted(set(indices))
 
+    if chunks_per_job is None:
+        chunks_per_job = job_chunks_per_job(job_spec)
     jobs = []
-    for i in expand:
+    for bundle in bundle_indices(expand, chunks_per_job):
         pod = copy.deepcopy(base_pod_spec)
-        _replace_completion_index(pod, i)
+        if len(bundle) == 1:
+            _replace_completion_index(pod, bundle[0])
+        else:
+            _bundle_pod(pod, bundle)
         jobs.append({
             "namespace": namespace,
             "priorityClassName": priority_class,
@@ -251,6 +271,63 @@ def k8s_indexed_job_to_armada(
         "jobSetId": job_set_id,
         "jobs": jobs,
     }
+
+
+def job_chunks_per_job(job_spec: Dict[str, Any]) -> int:
+    """The chunks per Armada job the generator recorded on *job_spec*, else 1."""
+    value = ((job_spec.get("metadata") or {}).get("annotations") or {}).get(
+        CHUNKS_PER_JOB_ANNOTATION, 1)
+    return check_chunks_per_job(int(value))
+
+
+def check_chunks_per_job(k: int) -> int:
+    if k < 1:
+        raise ValueError(f"chunks per job must be at least 1, got {k}")
+    return k
+
+
+def bundle_indices(indices: List[int], chunks_per_job: int) -> List[List[int]]:
+    """Consecutive runs of *chunks_per_job* indices, in order."""
+    check_chunks_per_job(chunks_per_job)
+    return [indices[i:i + chunks_per_job] for i in range(0, len(indices), chunks_per_job)]
+
+
+def _bundle_pod(pod_spec: Dict[str, Any], indices: List[int]) -> None:
+    """Make *pod_spec* run its unit once per index in *indices*, in turn (#393).
+
+    Each container that reads the completion index must be ``<shell> -c
+    <script>``, as every generated one is. Its script moves into the
+    ``CNG_UNIT_SCRIPT`` variable, and the container instead loops over the
+    indices, running the script in a fresh shell with ``JOB_COMPLETION_INDEX``
+    set: the script's own ``set -e`` and exits stay inside one chunk. A failed
+    chunk does not stop the rest of the bundle; the job exits non-zero at the
+    end, and the completion markers tell `gapfill` which chunks to re-run.
+    """
+    pattern = re.compile(r'\$\{?JOB_COMPLETION_INDEX\}?')
+    for container in pod_spec.get("containers", []):
+        argv = list(container.get("command") or []) + list(container.get("args") or [])
+        if not any(pattern.search(str(a)) for a in argv):
+            continue
+        if len(argv) != 3 or argv[0] not in _BUNDLE_SHELLS or argv[1] != "-c":
+            raise ValueError(
+                f"container {container.get('name')!r} reads its completion index but is "
+                f"not `<shell> -c <script>`, so it cannot run several chunks per job; "
+                f"use --chunks-per-job 1")
+        shell, script = argv[0], argv[2]
+        container.setdefault("env", []).append({"name": "CNG_UNIT_SCRIPT", "value": script})
+        container["command"] = [shell, "-c", (
+            f"# Chunks {' '.join(map(str, indices))} in turn, each in its own shell (#393).\n"
+            f"# A failed chunk does not stop the rest; the job fails at the end.\n"
+            f"failed=\"\"\n"
+            f"for i in {' '.join(map(str, indices))}; do\n"
+            f"  echo \"=== chunk $i ===\"\n"
+            f"  JOB_COMPLETION_INDEX=$i {shell} -c \"$CNG_UNIT_SCRIPT\" || failed=\"$failed $i\"\n"
+            f"done\n"
+            f"if [ -n \"$failed\" ]; then\n"
+            f"  echo \"Chunks that failed in this job:$failed\" >&2\n"
+            f"  exit 1\n"
+            f"fi\n")]
+        container.pop("args", None)
 
 
 def _replace_completion_index(pod_spec: Dict[str, Any], index: int):
@@ -339,17 +416,24 @@ def write_indexed_batches(
     priority_class: Optional[str] = None,
     requeues_preempted: bool = False,
     batch_size: int = ARMADA_BATCH_SIZE,
+    chunks_per_job: Optional[int] = None,
 ) -> List[str]:
     """Write an indexed Job's Armada jobs for *indices*, in batch files.
 
-    Up to *batch_size* indices go in ``<stem>.yaml``; more are split into
+    Up to *batch_size* Armada jobs go in ``<stem>.yaml``; more are split into
     ``<stem>-0000.yaml``, ``<stem>-0001.yaml``, ... of *batch_size* each, all in
-    one job set (#373). Files from an earlier run of the same step are removed
-    first, so a smaller rerun leaves no stale batch behind.
+    one job set (#373). Each job runs *chunks_per_job* indices (#393; None
+    reads the Job's annotation), so a file holds batch_size × chunks_per_job
+    indices. Files from an earlier run of the same step are removed first, so
+    a smaller rerun leaves no stale batch behind.
     """
     if batch_size < 1:
         raise ValueError(f"batch_size must be at least 1, got {batch_size}")
+    if chunks_per_job is None:
+        chunks_per_job = job_chunks_per_job(job_spec)
     _remove_step_files(stem)
+    # Whole bundles per file, so no Armada job straddles two files.
+    batch_size *= check_chunks_per_job(chunks_per_job)
     if len(indices) <= batch_size:
         batches = [(stem.with_name(f"{stem.name}.yaml"), indices)]
     else:
@@ -362,7 +446,8 @@ def write_indexed_batches(
         spec = k8s_indexed_job_to_armada(
             job_spec, queue=queue, job_set_id=job_set_id,
             priority_class=priority_class, indices=batch,
-            requeues_preempted=requeues_preempted, warn=(n == 0))
+            requeues_preempted=requeues_preempted, warn=(n == 0),
+            chunks_per_job=chunks_per_job)
         save_armada_yaml(spec, str(path))
         written.append(str(path))
     return written
@@ -518,6 +603,7 @@ def armada_hex_from_plan(
     spec_path: str,
     chunks: Optional[int] = None,
     batch_size: Optional[int] = None,
+    chunks_per_job: Optional[int] = None,
 ) -> List[str]:
     """Write a planned vector build's Armada hex jobs once its plan exists.
 
@@ -527,7 +613,8 @@ def armada_hex_from_plan(
     step and writes *spec_path* (``armada-<name>-hex.json``) instead (#373).
     Run this after the plan step: it reads the plan's chunk count, or takes
     *chunks* (the "Chunks:" line of the plan job's log), and writes exactly that
-    many hex jobs in batch files.
+    many hex chunks in batch files. Each Armada job runs *chunks_per_job*
+    of them in turn; None takes what the workflow recorded (#393).
 
     Returns:
         The Armada files written, in submit order.
@@ -553,4 +640,5 @@ def armada_hex_from_plan(
         queue=spec["queue"], job_set_id=spec["job_set_id"],
         indices=list(range(chunks)), priority_class=spec.get("priority_class"),
         requeues_preempted=spec.get("requeues_preempted", False),
-        batch_size=batch_size or spec.get("batch_size", ARMADA_BATCH_SIZE))
+        batch_size=batch_size or spec.get("batch_size", ARMADA_BATCH_SIZE),
+        chunks_per_job=chunks_per_job)
