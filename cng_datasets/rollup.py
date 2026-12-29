@@ -54,6 +54,18 @@ EXACT_SHARE_LEVELS = 4
 
 LABEL_COLUMN = "rollup_group"
 
+# DuckDB types as the STAC table extension names them.
+_STAC_TYPES = {"UBIGINT": "uint64", "BIGINT": "int64", "INTEGER": "int32",
+               "DOUBLE": "double", "FLOAT": "float", "VARCHAR": "string", "BOOLEAN": "boolean"}
+
+
+def _stac_type(name: str, duckdb_type: str) -> str:
+    # h0 is the hive partition key, which readers get back signed whatever the
+    # file holds (see hex_checks.assert_h3_columns_unsigned).
+    if name == "h0":
+        return "int64"
+    return _STAC_TYPES.get(duckdb_type, duckdb_type.lower())
+
 
 def parse_unions(values: Optional[Sequence[str]]) -> List[Tuple[str, str]]:
     """``NAME=WHERE`` strings to (name, where) pairs."""
@@ -345,7 +357,7 @@ def stac_asset(summary: dict, output_dir: str, resolution: int, public_base: str
         "h3:native_resolution": resolution,
         "h3:parent_resolutions": [0],
         "table:storage_options": {"partitioning": "h0"},
-        "table:columns": [{"name": n, "type": t} for n, t in summary["columns"]],
+        "table:columns": [{"name": n, "type": _stac_type(n, t)} for n, t in summary["columns"]],
     }
 
 

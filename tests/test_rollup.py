@@ -148,6 +148,8 @@ class TestRunAndStac:
         assert [c["name"] for c in asset["table:columns"]] == [
             "h6", "rollup_group", "n_h7", "covered_km2", "covered_share", "h0"]
         assert "rollup_group = '<group>'" in asset["description"]
+        assert [c["type"] for c in asset["table:columns"]] == [
+            "uint64", "string", "int32", "double", "double", "int64"]
 
     def test_an_index_with_no_partition_exits_cleanly(self, con, layer):
         dataset = str(Path(layer["hex"]).parent)
