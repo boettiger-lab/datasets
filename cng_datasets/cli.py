@@ -1334,7 +1334,7 @@ def _dispatch(args):
     elif args.command == "pmtiles-features":
         from .vector.pmtiles_features import check_features, DEFAULT_MIN_AREA_M2
         if not args.zoom and not args.enforce_zoom:
-            parser.error("pmtiles-features needs at least one --zoom or --enforce-zoom")
+            raise SystemExit("pmtiles-features needs at least one --zoom or --enforce-zoom")
         check_features(args.source, args.parquet, args.zoom, enforce=args.enforce_zoom,
                        min_area_m2=(DEFAULT_MIN_AREA_M2 if args.min_area_m2 is None
                                     else args.min_area_m2),
