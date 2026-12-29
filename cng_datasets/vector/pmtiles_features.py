@@ -252,10 +252,12 @@ def check_features(pmtiles: str, parquet: str, zooms: Sequence[int],
     if con is None:
         con = setup_duckdb_connection()
         configure_s3_credentials(con)
-    con.execute(f"CREATE OR REPLACE TEMP VIEW _src AS SELECT * FROM read_parquet('{parquet}')")
+    con.execute(f"CREATE OR REPLACE TEMP VIEW _src AS SELECT * FROM read_parquet('{parquet}')").fetchall()
     geom = find_geometry_column(con, "_src")
     fid = '"' + id_field.replace('"', '""') + '"'
-    rows = con.execute("SELECT count(*) FROM _src").fetchone()[0]
+    # fetchall, not fetchone: DuckDB 2.0 refuses further work on a connection
+    # whose last result was not read to the end.
+    rows = con.execute("SELECT count(*) FROM _src").fetchall()[0][0]
     report: Dict[int, dict] = {}
     failed = []
     for zoom in sorted(set(zooms) | set(enforce)):
