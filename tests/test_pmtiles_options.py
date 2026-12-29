@@ -138,11 +138,13 @@ class TestLossless:
     """A tile far over 500 KB: the drop flags thin it, the no-drop flags keep it whole."""
 
     def _features_at(self, pmtiles: Path, zoom: int) -> int:
+        """Distinct feature ids at *zoom*: a feature in a tile's buffer is
+        also in its neighbour, so features are counted by id, not by copy."""
         out = subprocess.run(["tippecanoe-decode", "-Z", str(zoom), "-z", str(zoom), str(pmtiles)],
                              capture_output=True, text=True, check=True).stdout
         doc = json.loads(out)
-        return sum(len(layer["features"]) for tile in doc["features"]
-                   for layer in tile["features"])
+        return len({f["properties"]["_cng_fid"] for tile in doc["features"]
+                    for layer in tile["features"] for f in layer["features"]})
 
     def test_no_drop_keeps_every_feature(self, tmp_path):
         src = tmp_path / "dense.geojsonl"
@@ -152,7 +154,7 @@ class TestLossless:
                     "type": "Feature",
                     "properties": {"_cng_fid": i, "note": f"{i:06d}" * 40},
                     "geometry": {"type": "Point",
-                                 "coordinates": [0.001 + (i % 141) * 1e-5, 0.001 + (i // 141) * 1e-5]},
+                                 "coordinates": [-122.27 + (i % 141) * 1e-5, 37.87 + (i // 141) * 1e-5]},
                 }) + "\n")
         from cng_datasets.k8s.workflows import _TIPPECANOE_DROP_FLAGS, _TIPPECANOE_NO_DROP_FLAGS
         counts = {}
