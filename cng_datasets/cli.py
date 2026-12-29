@@ -362,6 +362,23 @@ def main():
         "--chunks-per-job", type=int, default=None, metavar="K",
         help="Hex chunks each Armada job runs in turn (default: what the workflow recorded, #393)")
 
+    rollup_parser = subparsers.add_parser(
+        "rollup",
+        help="Roll a hex layer's h0 partition up to coarser cells: coverage, or a sum (#391)")
+    rollup_parser.add_argument("--dataset-url", required=True, metavar="URL",
+                               help="The dataset's prefix, e.g. s3://bucket/name; the hex is read "
+                                    "from <URL>/hex and rollups written to <URL>/rollup-h<r>")
+    rollup_parser.add_argument("--hex-name", default="hex",
+                               help="The hex directory under the dataset (default hex)")
+    rollup_parser.add_argument("--resolution", required=True, metavar="R[,R...]",
+                               help="Rollup resolution(s), below the native resolution")
+    where_h0 = rollup_parser.add_mutually_exclusive_group(required=True)
+    where_h0.add_argument("--index", type=int,
+                          help="Which of the 122 h0 cells, in order (an indexed Job's completion index)")
+    where_h0.add_argument("--h0", type=int, help="The h0 cell to roll up")
+    _add_rollup_options(rollup_parser, prefix="")
+    rollup_parser.add_argument("--memory-limit", default=None, help="DuckDB memory limit")
+
     k8s_parser = subparsers.add_parser("k8s", help="Generate Kubernetes job")
     k8s_parser.add_argument("--job-name", required=True, help="Job name")
     k8s_parser.add_argument("--cmd", nargs="+", required=True, help="Container command", dest="container_command")
@@ -454,6 +471,12 @@ def main():
     workflow_parser.add_argument("--pmtiles-storage", type=str, default="50Gi",
                                  help="With --pmtiles-chunks: ephemeral storage per PMTiles pod (default: 50Gi)")
     workflow_parser.add_argument("--backend", choices=["k8s", "armada"], default="k8s", help="Job backend: 'k8s' for standard Kubernetes Jobs (default), 'armada' for Armada queue submission")
+    workflow_parser.add_argument("--rollup-resolution", default=None, metavar="R[,R...]",
+                                 help="Add a rollup step after the hex: the hex rolled up to each "
+                                      "of these coarser resolutions, at <dataset>/rollup-h<R>/ (#391)")
+    _add_rollup_options(workflow_parser, prefix="rollup-")
+    workflow_parser.add_argument("--rollup-memory", default="8Gi",
+                                 help="Memory of each rollup pod (default 8Gi)")
     workflow_parser.add_argument("--chunks-per-job", type=int, default=None, metavar="K",
                                  help="Hex chunks each Armada job runs in turn with --backend armada (#393). "
                                       "Default 1: a vector chunk's runtime depends on the plan. Keep a job "
@@ -581,6 +604,12 @@ def main():
                                              "the dataset's size.")
     raster_workflow_parser.add_argument("--merge-storage", type=str, default="100Gi",
                                         help="Ephemeral storage request/limit for the merge job pod (default: 50Gi, the house limit)")
+    raster_workflow_parser.add_argument("--rollup-resolution", default=None, metavar="R[,R...]",
+                                 help="Add a rollup step after the hex: the hex rolled up to each "
+                                      "of these coarser resolutions, at <dataset>/rollup-h<R>/ (#391)")
+    _add_rollup_options(raster_workflow_parser, prefix="rollup-")
+    raster_workflow_parser.add_argument("--rollup-memory", default="8Gi",
+                                 help="Memory of each rollup pod (default 8Gi)")
     raster_workflow_parser.add_argument("--chunks-per-job", type=int, default=None, metavar="K",
                                         help="Hex chunks each Armada job runs in turn (#393). NRP rate-limits Armada pods, so short chunks go several to a job. Default: the profile's armada_chunks_per_job (8 on NRP) for a fan-out chunked below h0, else 1. Keep a job well inside Armada's 6-hour limit.")
     raster_workflow_parser.add_argument("--armada-queue", default=None, metavar="QUEUE", help="Armada queue when --backend armada/auto. Defaults to --namespace: NRP maps queues one-to-one onto namespaces, but they are separate fields in a job set, so set this to submit to a queue that is not named after the namespace the pods land in.")
@@ -739,6 +768,49 @@ def main():
         sys.exit(1)
 
 
+def _add_rollup_options(parser, prefix: str) -> None:
+    """The rollup's row and value options, as `--<prefix>...` flags (#391)."""
+    p = f"--{prefix}"
+    parser.add_argument(f"{p}group-column", default=None, metavar="COL",
+                        help="One rollup row per cell and value of this column")
+    parser.add_argument(f"{p}union", action="append", default=None, metavar="NAME=WHERE",
+                        help="One rollup row per cell for the records matching WHERE, labelled "
+                             "NAME, e.g. All=TRUE. Repeat for several. Unions do not add across "
+                             "groups, so combined groups are their own rows")
+    parser.add_argument(f"{p}where", default=None, metavar="SQL",
+                        help="Only hex rows matching this SQL condition")
+    parser.add_argument(f"{p}value-column", default=None, metavar="COL",
+                        help="Sum this column to each cell instead of measuring coverage")
+    parser.add_argument(f"{p}fraction-column", default="auto", metavar="COL",
+                        help="Cover fraction column for coverage: auto (cover_frac or frac if "
+                             "present), none, or a column name")
+    parser.add_argument(f"{p}cover-combine", choices=["max", "sum"], default="max",
+                        help="How a group's overlapping features combine in one native cell: max "
+                             "(default; exact when they nest) or sum capped at 1 (exact when they "
+                             "do not overlap)")
+    parser.add_argument(f"{p}label-column", default="rollup_group", metavar="NAME",
+                        help="Name of the group label column (default rollup_group)")
+
+
+def _rollup_options(args, prefix: str) -> dict:
+    from .rollup import parse_unions
+    def get(name):
+        return getattr(args, f"{prefix}{name}")
+    frac = get("fraction_column")
+    return dict(group_column=get("group_column"), unions=parse_unions(get("union")),
+                where=get("where"), value_column=get("value_column"),
+                fraction_column=None if frac == "none" else frac,
+                cover_combine=get("cover_combine"), label_column=get("label_column"))
+
+
+def _rollup_spec(args):
+    """The workflow's rollup step, from its --rollup-* flags, or None (#391)."""
+    if not getattr(args, "rollup_resolution", None):
+        return None
+    return dict(resolutions=[int(r) for r in args.rollup_resolution.split(",") if r.strip()],
+                memory=args.rollup_memory, **_rollup_options(args, "rollup_"))
+
+
 def _dispatch(args):
     # Recorded in a generated workflow's configmap, so the build can be
     # regenerated exactly as it was asked for (#373).
@@ -765,6 +837,14 @@ def _dispatch(args):
             plan_url=args.plan,
             polyfill=args.polyfill,
         )
+
+    elif args.command == "rollup":
+        from .rollup import run_rollup
+        run_rollup(
+            dataset_url=args.dataset_url, hex_name=args.hex_name,
+            resolutions=[int(r) for r in args.resolution.split(",") if r.strip()],
+            index=args.index, h0=args.h0, memory_limit=args.memory_limit,
+            **_rollup_options(args, ""))
 
     elif args.command == "armada-hex":
         from .k8s.armada import armada_hex_from_plan
@@ -1069,6 +1149,7 @@ def _dispatch(args):
             backend=args.backend,
             armada_priority_class=args.armada_priority_class,
             chunks_per_job=args.chunks_per_job,
+            rollup=_rollup_spec(args),
             armada_queue=args.armada_queue,
             hex_storage=args.hex_storage,
             repartition_storage=args.repartition_storage,
@@ -1142,6 +1223,7 @@ def _dispatch(args):
             backend=args.backend,
             armada_priority_class=args.armada_priority_class,
             chunks_per_job=args.chunks_per_job,
+            rollup=_rollup_spec(args),
             armada_queue=args.armada_queue,
             profile=args.profile,
             s3_endpoint=args.s3_endpoint,

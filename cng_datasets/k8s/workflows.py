@@ -1017,6 +1017,7 @@ def generate_dataset_workflow(
     armada_priority_class: Optional[str] = None,
     armada_queue: Optional[str] = None,
     chunks_per_job: Optional[int] = None,
+    rollup: Optional[dict] = None,
     hex_storage: str = "10Gi",
     repartition_storage: str = "50Gi",
     repartition_memory: str = "32Gi",
@@ -1297,10 +1298,21 @@ def generate_dataset_workflow(
     _generate_repartition_job(manager, k8s_name, bucket, output_path, git_repo, s3_dataset=dataset_name, repartition_storage=repartition_storage, repartition_memory=repartition_memory, config=config, build_shape=build_shape)
 
     # Sizes and checksums of the outputs, for their STAC assets (#340)
+    # Coarse rollups of the hex, after repartition (#391)
+    if rollup:
+        _generate_rollup_job(manager, k8s_name, bucket, output_path, rollup,
+                             s3_dataset=dataset_name, max_parallelism=max_parallelism,
+                             config=config)
+    else:
+        # The orchestrator runs a rollup step whenever its file exists, so one
+        # from an earlier generation must not linger.
+        (output_path / f"{k8s_name}-rollup.yaml").unlink(missing_ok=True)
+
     _generate_checksums_job(
         manager, k8s_name, bucket, output_path,
         [f"s3://{bucket}/{dataset_name}.parquet", f"s3://{bucket}/{dataset_name}.pmtiles",
-         f"s3://{bucket}/{dataset_name}/hex/"],
+         f"s3://{bucket}/{dataset_name}/hex/"]
+        + rollup_targets(bucket, dataset_name, "hex", rollup),
         s3_dataset=dataset_name, config=config)
 
     # Generate workflow RBAC (generic for all cng-datasets workflows)
@@ -1379,7 +1391,7 @@ def generate_dataset_workflow(
         _print_armada_submit_order(
             output_path, output_dir, k8s_name,
             ["setup-bucket", "convert", "plan", "pmtiles", "pmtiles-parts",
-             "pmtiles-overview", "hex", "repartition", "pmtiles-merge", "checksums"],
+             "pmtiles-overview", "hex", "repartition", "rollup", "pmtiles-merge", "checksums"],
             deferred=deferred)
         if config.armada_lookout_url:
             print(f"\nMonitor at: {config.armada_lookout_url}")
@@ -1489,6 +1501,7 @@ def generate_raster_workflow(
     armada_priority_class: Optional[str] = None,
     armada_queue: Optional[str] = None,
     chunks_per_job: Optional[int] = None,
+    rollup: Optional[dict] = None,
     # Cluster/storage configuration — all default to None so explicit values
     # can be distinguished from "not set" when merging with a profile.
     profile: Optional[str] = None,
@@ -1822,6 +1835,17 @@ def generate_raster_workflow(
         _generate_render_job(manager, k8s_name, bucket, output_path, cogs,
                              s3_dataset=dataset_name, config=config)
     checksum_targets.append(f"s3://{bucket}/{dataset_name}/{hex_dir}/")
+    # Coarse rollups of the hex, after the hex and any merge (#391)
+    if rollup:
+        if years:
+            raise ValueError("--rollup-resolution does not yet support --years builds, whose "
+                             "hex is partitioned by year as well as h0")
+        _generate_rollup_job(manager, k8s_name, bucket, output_path, rollup,
+                             s3_dataset=dataset_name, hex_name=hex_dir,
+                             max_parallelism=max_parallelism, config=config)
+        checksum_targets += rollup_targets(bucket, dataset_name, hex_dir, rollup)
+    else:
+        (output_path / f"{k8s_name}-rollup.yaml").unlink(missing_ok=True)
     _generate_checksums_job(manager, k8s_name, bucket, output_path, checksum_targets,
                             s3_dataset=checksums_stem, config=config)
 
@@ -1925,7 +1949,7 @@ def generate_raster_workflow(
         steps.append("hex")
         if chunk_resolution:
             steps.append("merge")
-        steps += ["render", "checksums"]
+        steps += ["render", "rollup", "checksums"]
         # Only the files that exist: a private bucket has no setup-bucket
         # step, and a large hex step is written in batches (#373).
         _print_armada_submit_order(output_path, output_dir, k8s_name, steps)
@@ -2731,6 +2755,8 @@ def _generate_raster_configmap(dataset_name, namespace, output_path, gen_command
         job_files.append(f"{dataset_name}-merge.yaml")
     if needs_preprocess:
         job_files.append(f"{dataset_name}-render.yaml")
+    # Read only if generated (#391)
+    job_files.append(f"{dataset_name}-rollup.yaml")
     job_files.append(f"{dataset_name}-checksums.yaml")
 
     data = {}
@@ -2795,6 +2821,11 @@ wait_job {dataset_name}-render {namespace} {step_timeout}
         cleanup_jobs = cleanup_jobs.replace(
             f"{dataset_name}-checksums", f"{dataset_name}-render {dataset_name}-checksums")
 
+    rollup_steps = _rollup_steps(dataset_name, namespace, output_path, step_timeout)
+    if rollup_steps:
+        cleanup_jobs = cleanup_jobs.replace(
+            f"{dataset_name}-checksums", f"{dataset_name}-rollup {dataset_name}-checksums")
+
     merge_steps = ""
     if needs_merge:
         # Sub-h0 chunks land outside the published tree; nothing reads hex/
@@ -2844,7 +2875,7 @@ fi
 echo "Step {hex_step_num}: H3 hexagonal tiling..."
 kubectl apply -f /yamls/{dataset_name}-hex.yaml -n {namespace}
 wait_job {dataset_name}-hex {namespace} {step_timeout}
-{merge_steps}{render_steps}
+{merge_steps}{render_steps}{rollup_steps}
 echo "Sizes and checksums of the outputs..."
 kubectl apply -f /yamls/{dataset_name}-checksums.yaml -n {namespace}
 wait_job {dataset_name}-checksums {namespace} {step_timeout}
@@ -3601,6 +3632,65 @@ cng-datasets checksums {target_args} --output {shlex.quote(checksums_url(bucket,
     manager.save_job_yaml(job_spec, str(output_path / f"{dataset_name}-checksums.yaml"))
 
 
+# Every h0 cell is one index of the rollup Job, whatever the layer's extent: a
+# partition the layer does not have exits cleanly (#391).
+ROLLUP_COMPLETIONS = 122
+
+
+def _rollup_command(bucket: str, s3_dataset: str, hex_name: str, rollup: dict) -> str:
+    """The `cng-datasets rollup` command one rollup pod runs (#391)."""
+    res = rollup.get("resolutions") or []
+    if not res:
+        raise ValueError("a rollup step needs at least one resolution")
+    args = ["cng-datasets", "rollup", "--dataset-url", f"s3://{bucket}/{s3_dataset}",
+            "--hex-name", hex_name, "--resolution", ",".join(str(int(r)) for r in res)]
+    for flag, key in (("--group-column", "group_column"), ("--where", "where"),
+                      ("--value-column", "value_column")):
+        if rollup.get(key):
+            args += [flag, rollup[key]]
+    for name, where in rollup.get("unions") or []:
+        args += ["--union", f"{name}={where}"]
+    frac = rollup.get("fraction_column", "auto")
+    if frac != "auto":
+        args += ["--fraction-column", frac or "none"]
+    if rollup.get("cover_combine", "max") != "max":
+        args += ["--cover-combine", rollup["cover_combine"]]
+    if rollup.get("label_column", "rollup_group") != "rollup_group":
+        args += ["--label-column", rollup["label_column"]]
+    # The index stays a shell expansion, so the Armada converter can write it in.
+    return " ".join(shlex.quote(a) for a in args) + " --index ${JOB_COMPLETION_INDEX}"
+
+
+def rollup_targets(bucket: str, s3_dataset: str, hex_name: str, rollup: Optional[dict]) -> List[str]:
+    """The rollup outputs, for the checksums step."""
+    from ..rollup import rollup_name
+    return [f"s3://{bucket}/{s3_dataset}/{rollup_name(r, hex_name)}/"
+            for r in (rollup or {}).get("resolutions") or []]
+
+
+def _generate_rollup_job(manager, dataset_name, bucket, output_path, rollup: dict,
+                         s3_dataset: str, hex_name: str = "hex", max_parallelism: int = 50,
+                         config: ClusterConfig = None):
+    """Generate the indexed Job that rolls each hex partition up to coarser
+    resolutions (#391): one index per h0 cell, short pods of a few minutes."""
+    if config is None:
+        config = ClusterConfig()
+    memory = rollup.get("memory") or "8Gi"
+    cpu = "2"
+    resources = {"requests": {"cpu": cpu, "memory": memory, "ephemeral-storage": "20Gi"},
+                 "limits": {"cpu": cpu, "memory": memory, "ephemeral-storage": "20Gi"}}
+    env = _s3_env_vars(config) + [{"name": "CNG_POD_CPU", "value": cpu}]
+    command = f"set -e\n{_rollup_command(bucket, s3_dataset, hex_name, rollup)}\n"
+    job_spec = _indexed_hex_job_spec(
+        manager, dataset_name, command, env, resources, ROLLUP_COMPLETIONS,
+        max_parallelism, hex_retries=3, max_failed_indexes=1, config=config)
+    name = f"{dataset_name}-rollup"
+    job_spec["metadata"]["name"] = name
+    job_spec["spec"]["template"]["metadata"]["labels"]["k8s-app"] = name
+    job_spec["spec"]["template"]["spec"]["containers"][0]["name"] = "rollup-task"
+    manager.save_job_yaml(job_spec, str(output_path / f"{name}.yaml"))
+
+
 def render_url(bucket: str, s3_dataset: str) -> str:
     """Where a raster dataset's default renders are written (#340)."""
     return f"s3://{bucket}/{s3_dataset}.render.json"
@@ -3697,7 +3787,7 @@ def _generate_configmap(dataset_name, namespace, output_path, gen_command):
     import yaml
 
     # Read all job YAML files
-    job_files = [f"{dataset_name}-setup-bucket.yaml", f"{dataset_name}-convert.yaml", f"{dataset_name}-plan.yaml", f"{dataset_name}-pmtiles.yaml", f"{dataset_name}-pmtiles-parts.yaml", f"{dataset_name}-pmtiles-overview.yaml", f"{dataset_name}-pmtiles-merge.yaml", f"{dataset_name}-hex.yaml", f"{dataset_name}-repartition.yaml", f"{dataset_name}-checksums.yaml"]
+    job_files = [f"{dataset_name}-setup-bucket.yaml", f"{dataset_name}-convert.yaml", f"{dataset_name}-plan.yaml", f"{dataset_name}-pmtiles.yaml", f"{dataset_name}-pmtiles-parts.yaml", f"{dataset_name}-pmtiles-overview.yaml", f"{dataset_name}-pmtiles-merge.yaml", f"{dataset_name}-hex.yaml", f"{dataset_name}-repartition.yaml", f"{dataset_name}-rollup.yaml", f"{dataset_name}-checksums.yaml"]
     data = {}
 
     for job_file in job_files:
@@ -3784,6 +3874,17 @@ own_configmap() {
 }
 """
 
+def _rollup_steps(dataset_name, namespace, output_path, timeout) -> str:
+    """The orchestrator's rollup step, when the workflow has one (#391)."""
+    if not (output_path / f"{dataset_name}-rollup.yaml").exists():
+        return ""
+    return f"""
+echo "Rolling the hex up to coarser resolutions..."
+kubectl apply -f /yamls/{dataset_name}-rollup.yaml -n {namespace}
+wait_job {dataset_name}-rollup {namespace} {timeout}
+"""
+
+
 def _generate_argo_workflow(dataset_name, namespace, output_path, output_dir,
                             planned: bool = False, max_parallelism: int = 50,
                             pmtiles_chunked: bool = False):
@@ -3849,6 +3950,9 @@ wait_job {dataset_name}-pmtiles {namespace} 172800
 """
         pmtiles_jobs = f"{dataset_name}-pmtiles"
 
+    rollup_steps = _rollup_steps(dataset_name, namespace, output_path, 3600)
+    rollup_job = f" {dataset_name}-rollup" if rollup_steps else ""
+
     workflow_job = {
         "apiVersion": "batch/v1",
         "kind": "Job",
@@ -3903,7 +4007,7 @@ kubectl apply -f /yamls/{dataset_name}-repartition.yaml -n {namespace}
 
 echo "Waiting for repartition to complete..."
 wait_job {dataset_name}-repartition {namespace} 3600
-{pmtiles_finish}
+{rollup_steps}{pmtiles_finish}
 echo "Step 5: Sizes and checksums of the outputs..."
 kubectl apply -f /yamls/{dataset_name}-checksums.yaml -n {namespace}
 wait_job {dataset_name}-checksums {namespace} 14400
@@ -3911,7 +4015,7 @@ wait_job {dataset_name}-checksums {namespace} 14400
 echo "✓ Workflow complete!"
 echo ""
 echo "Clean up with:"
-echo "  kubectl delete jobs {dataset_name}-setup-bucket {dataset_name}-convert{' ' + dataset_name + '-plan' if planned else ''} {pmtiles_jobs} {dataset_name}-hex {dataset_name}-repartition {dataset_name}-checksums {dataset_name}-workflow -n {namespace} --ignore-not-found"
+echo "  kubectl delete jobs {dataset_name}-setup-bucket {dataset_name}-convert{' ' + dataset_name + '-plan' if planned else ''} {pmtiles_jobs} {dataset_name}-hex {dataset_name}-repartition{rollup_job} {dataset_name}-checksums {dataset_name}-workflow -n {namespace} --ignore-not-found"
 echo "  (ConfigMap {configmap_name} goes with the workflow Job)"
 """],
                         "resources": {
