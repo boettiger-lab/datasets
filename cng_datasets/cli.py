@@ -326,6 +326,13 @@ def main():
     repartition_parser.add_argument("--source-parquet", required=True, help="Source parquet with full attributes")
     repartition_parser.add_argument("--cleanup", action="store_true", default=True, help="Remove chunks after repartitioning")
     repartition_parser.add_argument("--memory-limit", type=str, default=None, help="DuckDB memory limit (e.g. '27GiB'). Overrides DUCKDB_MEMORY_LIMIT env var.")
+    repartition_parser.add_argument("--usage-out", default=None, metavar="PATH",
+                                    help="Write the hex pods' measured resource use, with memory "
+                                         "fitted against the plan's estimated cells, to this JSON "
+                                         "file (local or s3://) before the chunks are removed (#382).")
+    repartition_parser.add_argument("--build-shape", default=None, metavar="JSON",
+                                    help="The build parameters the measured use is valid for, as a "
+                                         "JSON object, recorded in the --usage-out file.")
     repartition_parser.add_argument("--sort-range-rows", type=int, default=None,
                                     help="Most rows sorted at once. A larger h0 partition is sorted in "
                                          "contiguous id ranges of about this many rows and streamed "
@@ -960,6 +967,8 @@ def _dispatch(args):
             cleanup=args.cleanup,
             memory_limit=args.memory_limit,
             sort_range_rows=args.sort_range_rows,
+            usage_out=args.usage_out,
+            shape=json.loads(args.build_shape) if args.build_shape else None,
         )
 
     elif args.command == "k8s":

@@ -1252,7 +1252,17 @@ def generate_dataset_workflow(
     _generate_hex_job(manager, k8s_name, bucket, output_path, git_repo, chunk_size, completions, parallelism, h3_resolution, parent_resolutions, id_column, hex_memory, intermediate_chunk_size, s3_dataset=dataset_name, hex_storage=hex_storage, config=config, resolution_by_area=resolution_by_area, hex_retries=hex_retries, max_failed_indexes=max_failed_indexes, plan_url=plan_url, polyfill=polyfill, hex_cpu=hex_cpu)
 
     # Generate repartition job
-    _generate_repartition_job(manager, k8s_name, bucket, output_path, git_repo, s3_dataset=dataset_name, repartition_storage=repartition_storage, repartition_memory=repartition_memory, config=config)
+    # The hex pods' measured use outlives the chunks, with the shape it is
+    # valid for, to calibrate sizing from the plan (#382).
+    build_shape = dict(
+        workflow="vector", source=source_urls, layer=layer,
+        h3_resolution=h3_resolution, parent_resolutions=parent_resolutions,
+        polyfill=polyfill, resolution_by_area=resolution_by_area,
+        cells_per_chunk=cells_per_chunk if planned else None,
+        chunk_size=None if planned else chunk_size,
+        hex_cpu=str(hex_cpu), hex_memory=hex_memory,
+    )
+    _generate_repartition_job(manager, k8s_name, bucket, output_path, git_repo, s3_dataset=dataset_name, repartition_storage=repartition_storage, repartition_memory=repartition_memory, config=config, build_shape=build_shape)
 
     # Sizes and checksums of the outputs, for their STAC assets (#340)
     _generate_checksums_job(
@@ -3414,10 +3424,15 @@ def _duckdb_memory_limit(memory_str: str, fraction: float = 0.85) -> str:
     return to_duckdb_memory_limit(memory_str, fraction)
 
 
-def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_repo, s3_dataset=None, repartition_storage: str = "50Gi", repartition_memory: str = "32Gi", config: ClusterConfig = None):
+def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_repo, s3_dataset=None, repartition_storage: str = "50Gi", repartition_memory: str = "32Gi", config: ClusterConfig = None, build_shape: Optional[dict] = None):
     """Generate repartition job."""
     if config is None:
         config = ClusterConfig()
+    s3_dataset_for_usage = s3_dataset or dataset_name
+    # Written before cleanup purges the hex pods' usage markers (#382).
+    usage_flags = f" --usage-out {usage_url(bucket, s3_dataset_for_usage)}"
+    if build_shape:
+        usage_flags += f" --build-shape {shlex.quote(json.dumps(build_shape, sort_keys=True))}"
     s3_dataset = s3_dataset or dataset_name
     pod_spec = {
         "restartPolicy": "Never",
@@ -3437,7 +3452,7 @@ def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_re
                 {"name": "rclone-config", "mountPath": "/root/.config/rclone", "readOnly": True}
             ],
             "command": ["bash", "-c", f"""set -e
-cng-datasets repartition --chunks-dir s3://{bucket}/{s3_dataset}/chunks --output-dir s3://{bucket}/{s3_dataset}/hex --source-parquet s3://{bucket}/{s3_dataset}.parquet --cleanup --memory-limit {_duckdb_memory_limit(repartition_memory)}
+cng-datasets repartition --chunks-dir s3://{bucket}/{s3_dataset}/chunks --output-dir s3://{bucket}/{s3_dataset}/hex --source-parquet s3://{bucket}/{s3_dataset}.parquet --cleanup --memory-limit {_duckdb_memory_limit(repartition_memory)}{usage_flags}
 """],
             "resources": {
                 "requests": {"cpu": "4", "memory": repartition_memory, "ephemeral-storage": repartition_storage},

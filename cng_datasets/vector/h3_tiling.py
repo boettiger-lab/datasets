@@ -1101,12 +1101,15 @@ class H3VectorProcessor:
         if self.plan_url is None:
             return chunk_id * self.chunk_size, self.chunk_size
         from .chunk_plan import read_plan_chunk
+        self.chunk_est_cells = None
         chunk, n = read_plan_chunk(self.con, self.plan_url, chunk_id)
         if chunk is None:
             print(f"Chunk {chunk_id} is past the plan's {n:,} chunks; nothing to do")
             return 0, None
         print(f"Chunk {chunk_id} of {n:,}: rows {chunk.row_offset:,}+{chunk.row_count:,}, "
               f"~{chunk.est_cells:,.0f} estimated cells")
+        # Recorded with the pod's measured use, to calibrate sizing (#382)
+        self.chunk_est_cells = chunk.est_cells
         return chunk.row_offset, chunk.row_count
 
     def _load_chunk(self, chunk_id: int) -> Optional[str]:
@@ -1138,6 +1141,7 @@ class H3VectorProcessor:
                 f"re-run the plan step.")
 
         print(f"\nChunk {chunk_id}: {chunk_rows:,} rows")
+        self.chunk_row_count = chunk_rows
 
         geom_col = self._find_geometry_column('source_table')
 
@@ -1533,6 +1537,38 @@ class H3VectorProcessor:
         return output_files
 
 
+def record_vector_chunk_usage(processor: "H3VectorProcessor", chunk_id: int,
+                              output_file: str) -> None:
+    """Record what a vector hex chunk's pod used, beside its plan figures (#382).
+
+    A marker under ``<chunks>/_manifest/``, which repartition's
+    ``<chunks>/*.parquet`` read does not reach. It carries the same usage
+    columns a raster chunk's marker does, so ``report_chunk_usage`` reads both,
+    and the plan's estimate for the chunk with the cells it actually wrote, so
+    the estimate can be calibrated against measured memory.
+    """
+    from ..h3_chunks import _USAGE_TYPES, chunk_manifest_path, pod_usage
+    path = chunk_manifest_path(processor.output_url, chunk_id)
+    cells = processor.con.execute(
+        f"SELECT count(*) FROM read_parquet('{output_file}')").fetchone()[0]
+
+    def lit(value, sql_type):
+        return f"{'NULL' if value is None else repr(value)}::{sql_type}"
+
+    fields = dict(chunk_index=lit(int(chunk_id), "BIGINT"),
+                  row_count=lit(getattr(processor, "chunk_row_count", None), "BIGINT"),
+                  est_cells=lit(getattr(processor, "chunk_est_cells", None), "DOUBLE"),
+                  cells_written=lit(int(cells), "BIGINT"),
+                  h3_resolution=lit(int(processor.h3_resolution), "INTEGER"),
+                  polyfill=f"'{processor.polyfill}'::VARCHAR")
+    usage = pod_usage()
+    fields.update({k: lit(usage[k], t) for k, t in _USAGE_TYPES.items()})
+    cols = ",\n               ".join(f"{v} AS {k}" for k, v in fields.items())
+    if not path.startswith(("s3://", "http://", "https://")):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    processor.con.execute(f"COPY (SELECT {cols}) TO '{path}' (FORMAT PARQUET)")
+
+
 def process_vector_chunks(
     input_url: str,
     output_url: str,
@@ -1570,7 +1606,14 @@ def process_vector_chunks(
     )
 
     if chunk_id is not None:
+        from ..h3_chunks import start_usage_monitor
+        start_usage_monitor()
         output_file = processor.process_chunk(chunk_id)
+        if output_file:
+            try:
+                record_vector_chunk_usage(processor, chunk_id, output_file)
+            except Exception as e:  # a missing record must not fail a written chunk
+                print(f"  Warning: could not record chunk {chunk_id}'s resource use: {e}")
         return [output_file] if output_file else None
     else:
         return processor.process_all_chunks()
