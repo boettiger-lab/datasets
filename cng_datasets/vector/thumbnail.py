@@ -340,6 +340,22 @@ def _geometry_column(con, parquet: str) -> str:
     return primary_geometry(cols)
 
 
+def _simplified_sql(geom: str, tolerance: float) -> str:
+    """*geom* simplified to *tolerance* for drawing.
+
+    Lines and points use plain Douglas-Peucker (``ST_Simplify``). Topology
+    does not matter at thumbnail scale, and preserving it is what made one long
+    GPS track that doubles back on itself keep 1.4M of its 3.9M vertices, where
+    ``ST_Simplify`` keeps 6,138. The line layer's ``ST_Buffer`` then has to node
+    every crossing, which ran past 100 GB (#408). Polygons keep
+    ``ST_SimplifyPreserveTopology``, so a small one cannot collapse to nothing
+    and vanish from the drawing.
+    """
+    return (f"CASE WHEN ST_Dimension({geom}) = 2 "
+            f"THEN ST_SimplifyPreserveTopology({geom}, {tolerance!r}) "
+            f"ELSE ST_Simplify({geom}, {tolerance!r}) END")
+
+
 def render_thumbnail(style: dict, parquet: str, size: int = SIZE,
                      background: str = BACKGROUND) -> bytes:
     """A PNG of ``parquet`` drawn with ``style``, ``size`` x ``3/4 size`` pixels."""
@@ -408,16 +424,18 @@ def render_thumbnail(style: dict, parquet: str, size: int = SIZE,
     srs.ImportFromEPSG(3857)
 
     with tempfile.TemporaryDirectory() as tmp:
-        # The geometry once, in Web Mercator and simplified to half a pixel.
+        # The geometry once, in Web Mercator and simplified to half a pixel
+        # (lines without preserving topology, #408).
         # Only a feature reaching past Mercator's latitude limit is clipped.
         src = os.path.join(tmp, "geom.parquet")
         clipped = (f"CASE WHEN ST_YMin({g}) < -{MERCATOR_LAT} OR ST_YMax({g}) > {MERCATOR_LAT} "
                    f"THEN ST_Intersection({g}, ST_MakeEnvelope(-180, -{MERCATOR_LAT}, 180, {MERCATOR_LAT})) "
                    f"ELSE {g} END")
+        mercator = f"ST_Transform({clipped}, 'EPSG:4326', 'EPSG:3857')"
         con.execute(
-            f"COPY (SELECT file_row_number AS rid, ST_SimplifyPreserveTopology("
-            f"ST_Transform({clipped}, 'EPSG:4326', 'EPSG:3857'), {px / 2}) AS geom "
-            f"FROM {scan} WHERE {g} IS NOT NULL) TO {_sql(src)} (FORMAT PARQUET)")
+            f"COPY (SELECT rid, {_simplified_sql('m', px / 2)} AS geom FROM ("
+            f"SELECT file_row_number AS rid, {mercator} AS m FROM {scan} "
+            f"WHERE {g} IS NOT NULL)) TO {_sql(src)} (FORMAT PARQUET)")
         for n, (lay, keep, index, colours, width_px) in enumerate(per_layer):
             if not keep.any():
                 continue
