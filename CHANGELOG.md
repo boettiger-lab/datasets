@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.8] - 2026-12-29
+
 ### Added
 - **PMTiles zoom range, tile attributes and lossless high zooms** (#383). `workflow` takes `--pmtiles-max-zoom` (default still H3 resolution + 3) and `--pmtiles-min-zoom`. `--pmtiles-columns a,b,c` selects the attributes the tiles carry, always with `_cng_fid`. `--pmtiles-no-drop` keeps every feature: tippecanoe drops and coalesces nothing and lifts its tile size and feature limits, in the parts of a chunked build or every zoom of a single-pod one. In a chunked build whose min zoom is the split zoom, no overview Job is written and the merge joins the parts alone. The split zoom defaults to the min zoom when that is above 7. With these, SchmidtDSE/geo-workflows#1104 can build its CA parcels at z12-16 without the hand edit in `patch-private.py`.
 
@@ -524,6 +526,7 @@ First release published to PyPI (`pip install cng-datasets`) via trusted publish
 - Resolution override behavior with helpful messages
 - Memory efficiency for large polygon processing
 
+[0.22.8]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.8
 [0.22.7]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.7
 [0.22.6]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.6
 [0.22.5]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.5
