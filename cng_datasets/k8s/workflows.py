@@ -1012,6 +1012,9 @@ def generate_dataset_workflow(
     pmtiles_max_zoom: Optional[int] = None,
     pmtiles_chunks: Optional[int] = None,
     pmtiles_split_zoom: Optional[int] = None,
+    pmtiles_min_zoom: Optional[int] = None,
+    pmtiles_columns: Optional[List[str]] = None,
+    pmtiles_no_drop: bool = False,
     pmtiles_storage: str = "50Gi",
     backend: str = "k8s",
     armada_priority_class: Optional[str] = None,
@@ -1129,6 +1132,13 @@ def generate_dataset_workflow(
             (#83). None (the default) keeps the single pod.
         pmtiles_split_zoom: With pmtiles_chunks, the first zoom the parts
             build; the overview builds every zoom below it (default 7).
+        pmtiles_min_zoom: The lowest zoom the PMTiles hold (default 0). With
+            pmtiles_chunks equal to the split zoom, there is no overview (#383).
+        pmtiles_columns: Attributes the tiles carry (ogr2ogr -select), with
+            ``_cng_fid`` always among them. Default: every column (#383).
+        pmtiles_no_drop: Lossless high zooms: tippecanoe drops and coalesces
+            no feature and lifts its tile size and feature limits, in the parts
+            of a chunked build or every zoom of a single-pod one (#383).
         pmtiles_storage: With pmtiles_chunks, ephemeral storage for each
             PMTiles pod (default 50Gi, the house norm).
         source_url: (Deprecated) Use source_urls instead. Kept for backwards compatibility.
@@ -1264,11 +1274,13 @@ def generate_dataset_workflow(
             parallelism=min(pmtiles_chunks, max_parallelism), memory=pmtiles_memory,
             storage=pmtiles_storage, s3_dataset=dataset_name, config=config,
             h3_resolution=h3_resolution, max_zoom=pmtiles_max_zoom,
-            split_zoom=pmtiles_split_zoom)
+            split_zoom=pmtiles_split_zoom, min_zoom=pmtiles_min_zoom,
+            columns=pmtiles_columns, no_drop=pmtiles_no_drop)
     else:
         if pmtiles_split_zoom is not None:
             raise ValueError("--pmtiles-split-zoom applies only with --pmtiles-chunks.")
-        _generate_pmtiles_job(manager, k8s_name, None, bucket, output_path, git_repo, memory=pmtiles_memory, s3_dataset=dataset_name, config=config, h3_resolution=h3_resolution, max_zoom=pmtiles_max_zoom)
+        _generate_pmtiles_job(manager, k8s_name, None, bucket, output_path, git_repo, memory=pmtiles_memory, s3_dataset=dataset_name, config=config, h3_resolution=h3_resolution, max_zoom=pmtiles_max_zoom,
+                              min_zoom=pmtiles_min_zoom, columns=pmtiles_columns, no_drop=pmtiles_no_drop)
 
     print(f"  H3 resolution: {h3_resolution}")
     print(f"  Parent resolutions: {parent_resolutions}")
@@ -1405,7 +1417,8 @@ def generate_dataset_workflow(
             print(f"  - {k8s_name}-plan.yaml")
         if pmtiles_chunks is not None:
             print(f"  - {k8s_name}-pmtiles-parts.yaml")
-            print(f"  - {k8s_name}-pmtiles-overview.yaml")
+            if (output_path / f"{k8s_name}-pmtiles-overview.yaml").exists():
+                print(f"  - {k8s_name}-pmtiles-overview.yaml")
             print(f"  - {k8s_name}-pmtiles-merge.yaml")
         else:
             print(f"  - {k8s_name}-pmtiles.yaml")
@@ -3071,6 +3084,38 @@ def _pmtiles_max_zoom(h3_resolution: Optional[int], max_zoom: Optional[int]) -> 
     return 13  # default matches res-10
 
 
+# tippecanoe flags that bound tile size by dropping and coalescing features,
+# and those that instead keep every feature at every zoom built (#383). The
+# lossless set is for a layer whose high zooms must be complete, such as
+# parcels: dense tiles then grow past 500 KB rather than lose features.
+_TIPPECANOE_DROP_FLAGS = "--coalesce-densest-as-needed --drop-densest-as-needed"
+_TIPPECANOE_NO_DROP_FLAGS = "--no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction"
+
+
+def _pmtiles_zooms(h3_resolution, max_zoom, min_zoom) -> Tuple[int, int]:
+    """(min zoom, max zoom) of the PMTiles, checked."""
+    top = _pmtiles_max_zoom(h3_resolution, max_zoom)
+    low = 0 if min_zoom is None else int(min_zoom)
+    if not 0 <= low <= top:
+        raise ValueError(f"--pmtiles-min-zoom {low} must be from 0 to the max zoom {top}")
+    return low, top
+
+
+def _pmtiles_select(columns: Optional[List[str]]) -> str:
+    """The ogr2ogr ``-select`` for *columns*, or "" for every column. The
+    feature id is always kept: the tiles' features are joined to the
+    GeoParquet and the hex by it (#383)."""
+    if not columns:
+        return ""
+    cols = [c.strip() for c in columns if c and c.strip()]
+    if "_cng_fid" not in cols:
+        cols = ["_cng_fid"] + cols
+    for c in cols:
+        if "," in c:
+            raise ValueError(f"--pmtiles-columns: a column name with a comma cannot be selected: {c!r}")
+    return f" -select {shlex.quote(','.join(cols))}"
+
+
 # Shell that prepares the environment for tippecanoe, shared by the single-pod
 # PMTiles job and the chunked parts and overview (#83).
 _TIPPECANOE_SETUP_SH = """# TIPPECANOE_MAX_THREADS must be a power of 2; Kubernetes nodes can expose
@@ -3093,13 +3138,18 @@ ulimit -n 65536 || true
 """
 
 
-def _generate_pmtiles_job(manager, dataset_name, source_url, bucket, output_path, git_repo, memory="8Gi", s3_dataset=None, config: ClusterConfig = None, h3_resolution: Optional[int] = None, max_zoom: Optional[int] = None):
+def _generate_pmtiles_job(manager, dataset_name, source_url, bucket, output_path, git_repo, memory="8Gi", s3_dataset=None, config: ClusterConfig = None, h3_resolution: Optional[int] = None, max_zoom: Optional[int] = None,
+                          min_zoom: Optional[int] = None, columns: Optional[List[str]] = None,
+                          no_drop: bool = False):
     """Generate PMTiles job.
 
     Uses the optimized GeoParquet from convert job as input (includes ID column).
     """
     if config is None:
         config = ClusterConfig()
+    low_zoom, top_zoom = _pmtiles_zooms(h3_resolution, max_zoom, min_zoom)
+    select = _pmtiles_select(columns)
+    drop_flags = _TIPPECANOE_NO_DROP_FLAGS if no_drop else _TIPPECANOE_DROP_FLAGS
     s3_dataset = s3_dataset or dataset_name
     # Use the converted geoparquet instead of original source. Read it with a
     # signed /vsis3/ request through the pod's own S3 settings (AWS_S3_ENDPOINT,
@@ -3131,14 +3181,15 @@ def _generate_pmtiles_job(manager, dataset_name, source_url, bucket, output_path
             ],
             "command": ["bash", "-c", f"""set -e
 # Use optimized GeoParquet (has ID column) from convert job
-ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$DATASET.geojsonl {geoparquet_path} -progress
+ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq{select} /tmp/$DATASET.geojsonl {geoparquet_path} -progress
 
 # Generate PMTiles from GeoJSONSeq
 {_TIPPECANOE_SETUP_SH}# -r1: keep every point at every zoom (issue #319). Without it tippecanoe thins
 # points 2.5x per zoom below the max zoom, so a national view of 1,733 points
 # showed 1 at z0 and 97 at z6. The rate applies only to points, so lines and
-# polygons tile identically; --drop-densest-as-needed still bounds tile size.
-tippecanoe -o /tmp/$DATASET.pmtiles -l $DATASET -r1 --coalesce-densest-as-needed --drop-densest-as-needed -z {_pmtiles_max_zoom(h3_resolution, max_zoom)} --force /tmp/$DATASET.geojsonl
+# polygons tile identically. The drop flags bound tile size, unless the build
+# is lossless (--pmtiles-no-drop, #383).
+tippecanoe -o /tmp/$DATASET.pmtiles -l $DATASET -r1 {drop_flags} -Z {low_zoom} -z {top_zoom} --force /tmp/$DATASET.geojsonl
 
 # Upload to S3 using rclone
 rclone copy /tmp/$DATASET.pmtiles {config.rclone_remote}:{bucket}/{s3_parent_dir}
@@ -3172,13 +3223,21 @@ rm /tmp/$DATASET.geojsonl /tmp/$DATASET.pmtiles
     manager.save_job_yaml(job_spec, str(output_path / f"{dataset_name}-pmtiles.yaml"))
 
 
+# The merge's check that the overview arrived, when the build has one (#83).
+OVERVIEW_CHECK = ('if [ ! -f /tmp/parts/overview.pmtiles ]; then echo "✗ missing overview"; '
+                  'MISSING=$((MISSING + 1)); fi\n')
+
+
 def _generate_pmtiles_chunked_jobs(manager, dataset_name, bucket, output_path, chunks: int,
                                    parallelism: int, memory="8Gi", storage="50Gi",
                                    s3_dataset=None, config: ClusterConfig = None,
                                    h3_resolution: Optional[int] = None,
                                    max_zoom: Optional[int] = None,
                                    split_zoom: Optional[int] = None,
-                                   retries: int = DEFAULT_HEX_RETRIES):
+                                   retries: int = DEFAULT_HEX_RETRIES,
+                                   min_zoom: Optional[int] = None,
+                                   columns: Optional[List[str]] = None,
+                                   no_drop: bool = False):
     """Generate the three jobs of a chunked PMTiles build (#83).
 
     * ``<name>-pmtiles-parts``: an indexed Job. Pod *i* tiles the *i*-th of
@@ -3196,19 +3255,27 @@ def _generate_pmtiles_chunked_jobs(manager, dataset_name, bucket, output_path, c
     merge reports any with ``pmtiles-check`` instead. Every part leaves a
     marker (its tiles, or ``.empty`` for an empty range), and the merge refuses
     to run unless all *chunks* markers are there.
+
+    With *min_zoom* equal to the split zoom there are no zooms below the parts,
+    so no overview Job is written and the merge joins the parts alone. With
+    *no_drop* the parts keep every feature (#383); the overview still drops,
+    since a lossless low zoom of a dense layer cannot be tiled.
     """
     from ..vector.pmtiles_chunks import DEFAULT_SPLIT_ZOOM, overview_tolerance
 
     if config is None:
         config = ClusterConfig()
     s3_dataset = s3_dataset or dataset_name
-    split_zoom = DEFAULT_SPLIT_ZOOM if split_zoom is None else split_zoom
-    top_zoom = _pmtiles_max_zoom(h3_resolution, max_zoom)
-    if not 1 <= split_zoom <= top_zoom:
+    low_zoom, top_zoom = _pmtiles_zooms(h3_resolution, max_zoom, min_zoom)
+    if split_zoom is None:
+        split_zoom = min(max(DEFAULT_SPLIT_ZOOM, low_zoom), top_zoom)
+    if not max(1, low_zoom) <= split_zoom <= top_zoom:
         raise ValueError(
-            f"--pmtiles-split-zoom {split_zoom} must be between 1 and the max zoom "
-            f"{top_zoom}: the overview builds z0..{split_zoom - 1} and the parts "
-            f"z{split_zoom}..z{top_zoom}.")
+            f"--pmtiles-split-zoom {split_zoom} must be between {max(1, low_zoom)} and the "
+            f"max zoom {top_zoom}: the overview builds z{low_zoom}..z{split_zoom - 1} and "
+            f"the parts z{split_zoom}..z{top_zoom}.")
+    overview_wanted = split_zoom > low_zoom
+    select = _pmtiles_select(columns)
     if chunks < 1:
         raise ValueError(f"--pmtiles-chunks must be at least 1, got {chunks}")
 
@@ -3216,7 +3283,9 @@ def _generate_pmtiles_chunked_jobs(manager, dataset_name, bucket, output_path, c
     parts_dir = f"{config.rclone_remote}:{bucket}/{s3_dataset}/pmtiles-parts"
     s3_parent_dir = ('/'.join(s3_dataset.split('/')[:-1]) + '/') if '/' in s3_dataset else ''
     s3_basename = s3_dataset.split('/')[-1]
-    tippecanoe_flags = "-l $DATASET -r1 --coalesce-densest-as-needed --drop-densest-as-needed --force"
+    tippecanoe_flags = f"-l $DATASET -r1 {_TIPPECANOE_DROP_FLAGS} --force"
+    parts_flags = (f"-l $DATASET -r1 {_TIPPECANOE_NO_DROP_FLAGS} --force" if no_drop
+                   else tippecanoe_flags)
 
     def pod_spec(name, script):
         spec = {
@@ -3274,11 +3343,11 @@ if [ ! -f /tmp/$PART.parquet ]; then
   rclone copyto /tmp/$PART.empty {parts_dir}/$PART.empty
   exit 0
 fi
-ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$PART.geojsonl /tmp/$PART.parquet
+ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq{select} /tmp/$PART.geojsonl /tmp/$PART.parquet
 rm /tmp/$PART.parquet
 {_TIPPECANOE_SETUP_SH}# -r1 and the drop flags match the single-pod job (#319). -Z: the parts build
 # only the high zooms; the overview pod builds the rest (#83).
-tippecanoe -o /tmp/$PART.pmtiles {tippecanoe_flags} -Z {split_zoom} -z {top_zoom} /tmp/$PART.geojsonl
+tippecanoe -o /tmp/$PART.pmtiles {parts_flags} -Z {split_zoom} -z {top_zoom} /tmp/$PART.geojsonl
 rclone copyto /tmp/$PART.pmtiles {parts_dir}/$PART.pmtiles
 """
     parts = job("pmtiles-parts", pod_spec("pmtiles-part", parts_script),
@@ -3294,13 +3363,24 @@ rclone copyto /tmp/$PART.pmtiles {parts_dir}/$PART.pmtiles
 # The whole dataset, simplified to half a pixel at z{split_zoom - 1}, so the
 # overview's input and tippecanoe's temporary files stay small (#83).
 cng-datasets pmtiles-chunk --input {input_url} --output /tmp/overview.parquet --simplify {tolerance!r}
-{_TIPPECANOE_SETUP_SH}ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /vsistdout/ /tmp/overview.parquet \\
-  | tippecanoe -o /tmp/overview.pmtiles {tippecanoe_flags} -z {split_zoom - 1}
+{_TIPPECANOE_SETUP_SH}ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq{select} /vsistdout/ /tmp/overview.parquet \\
+  | tippecanoe -o /tmp/overview.pmtiles {tippecanoe_flags} -Z {low_zoom} -z {split_zoom - 1}
 rclone copyto /tmp/overview.pmtiles {parts_dir}/overview.pmtiles
 """
-    overview = job("pmtiles-overview", pod_spec("pmtiles-overview", overview_script),
-                   completions=1, parallelism=1, backoffLimit=retries)
-    manager.save_job_yaml(overview, str(output_path / f"{dataset_name}-pmtiles-overview.yaml"))
+    overview_file = output_path / f"{dataset_name}-pmtiles-overview.yaml"
+    if overview_wanted:
+        overview = job("pmtiles-overview", pod_spec("pmtiles-overview", overview_script),
+                       completions=1, parallelism=1, backoffLimit=retries)
+        manager.save_job_yaml(overview, str(overview_file))
+    else:
+        # No zoom below the parts. The orchestrator runs an overview only when
+        # its file exists, so one from an earlier generation must not linger.
+        overview_file.unlink(missing_ok=True)
+    overview_check = OVERVIEW_CHECK if overview_wanted else ""
+    overview_input = "/tmp/parts/overview.pmtiles " if overview_wanted else ""
+    n_inputs = chunks + (1 if overview_wanted else 0)
+    size_note = ("# Tiles over 500 KB are expected: the parts keep every feature "
+                 "(--pmtiles-no-drop, #383).\n" if no_drop else "")
 
     merge_script = f"""set -eo pipefail
 mkdir -p /tmp/parts
@@ -3317,21 +3397,22 @@ for i in $(seq 0 {chunks - 1}); do
   if [ -f $P.pmtiles ]; then PARTS="$PARTS $P.pmtiles"
   elif [ ! -f $P.empty ]; then echo "✗ missing part $i"; MISSING=$((MISSING + 1)); fi
 done
-if [ ! -f /tmp/parts/overview.pmtiles ]; then echo "✗ missing overview"; MISSING=$((MISSING + 1)); fi
-if [ "$MISSING" -gt 0 ]; then echo "✗ $MISSING of {chunks + 1} PMTiles inputs missing; not merging."; exit 1; fi
+{overview_check}if [ "$MISSING" -gt 0 ]; then echo "✗ $MISSING of {n_inputs} PMTiles inputs missing; not merging."; exit 1; fi
 # -pk keeps a merged tile over 500 KB. Without it tile-join drops the tile,
 # features and all, and still exits 0 (#83).
-tile-join -pk --force -o /tmp/$DATASET.pmtiles /tmp/parts/overview.pmtiles $PARTS
-cng-datasets pmtiles-check /tmp/$DATASET.pmtiles
+tile-join -pk --force -o /tmp/$DATASET.pmtiles {overview_input}$PARTS
+{size_note}cng-datasets pmtiles-check /tmp/$DATASET.pmtiles
 rclone copy /tmp/$DATASET.pmtiles {config.rclone_remote}:{bucket}/{s3_parent_dir}
 rclone purge {parts_dir}
 """
     merge = job("pmtiles-merge", pod_spec("pmtiles-merge", merge_script),
                 completions=1, parallelism=1, backoffLimit=retries)
     manager.save_job_yaml(merge, str(output_path / f"{dataset_name}-pmtiles-merge.yaml"))
-    print(f"  PMTiles: {chunks} parts at z{split_zoom}-z{top_zoom} "
-          f"(parallelism {parallelism}), overview at z0-z{split_zoom - 1}, "
-          f"merged with tile-join")
+    overview_note = (f"overview at z{low_zoom}-z{split_zoom - 1}" if overview_wanted
+                     else "no overview (min zoom = split zoom)")
+    print(f"  PMTiles: {chunks} parts at z{split_zoom}-z{top_zoom}"
+          f"{' without dropping features' if no_drop else ''} "
+          f"(parallelism {parallelism}), {overview_note}, merged with tile-join")
 
 
 def _hex_plan_url(bucket: str, s3_dataset: str) -> str:
@@ -3930,17 +4011,22 @@ kubectl patch --local -f /yamls/{dataset_name}-hex.yaml --type merge \\
         hex_apply = f"kubectl apply -f /yamls/{dataset_name}-hex.yaml -n {namespace}\n"
 
     if pmtiles_chunked:
+        # No overview when the min zoom is the split zoom (#383).
+        has_overview = (output_path / f"{dataset_name}-pmtiles-overview.yaml").exists()
         pmtiles_apply = (f"kubectl apply -f /yamls/{dataset_name}-pmtiles-parts.yaml -n {namespace}\n"
-                         f"kubectl apply -f /yamls/{dataset_name}-pmtiles-overview.yaml -n {namespace}\n")
+                         + (f"kubectl apply -f /yamls/{dataset_name}-pmtiles-overview.yaml -n {namespace}\n"
+                            if has_overview else ""))
+        overview_wait = (f"wait_job {dataset_name}-pmtiles-overview {namespace} 172800\n"
+                         if has_overview else "")
         pmtiles_finish = f"""
 echo "Step 4: Merging PMTiles parts..."
-wait_job {dataset_name}-pmtiles-overview {namespace} 172800
-wait_job {dataset_name}-pmtiles-parts {namespace} 172800
+{overview_wait}wait_job {dataset_name}-pmtiles-parts {namespace} 172800
 kubectl apply -f /yamls/{dataset_name}-pmtiles-merge.yaml -n {namespace}
 wait_job {dataset_name}-pmtiles-merge {namespace} 14400
 """
-        pmtiles_jobs = (f"{dataset_name}-pmtiles-parts {dataset_name}-pmtiles-overview "
-                        f"{dataset_name}-pmtiles-merge")
+        pmtiles_jobs = (f"{dataset_name}-pmtiles-parts "
+                        + (f"{dataset_name}-pmtiles-overview " if has_overview else "")
+                        + f"{dataset_name}-pmtiles-merge")
     else:
         pmtiles_apply = f"kubectl apply -f /yamls/{dataset_name}-pmtiles.yaml -n {namespace}\n"
         # The checksums step reads the PMTiles, so it waits for them here.
