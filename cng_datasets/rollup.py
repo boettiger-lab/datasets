@@ -202,7 +202,7 @@ def _rollup(con, hex_dir, output_dir, res, h0, group_column, unions, where, valu
     if not value_column:
         _add_share(con, nat, par, native - res)
     else:
-        con.execute("CREATE OR REPLACE TEMP VIEW r AS SELECT * FROM r0")
+        con.execute("CREATE OR REPLACE TEMP TABLE r AS SELECT * FROM r0")
     _check(con, families, nat, value_column)
 
     out = f"{output_dir.rstrip('/')}/h0={h0}/data_0.parquet"
