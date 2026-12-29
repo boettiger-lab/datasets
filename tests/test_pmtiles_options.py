@@ -7,6 +7,7 @@ overview when nothing lies below the split zoom.
 """
 
 import json
+import random
 import shutil
 import subprocess
 from pathlib import Path
@@ -148,11 +149,13 @@ class TestLossless:
 
     def test_no_drop_keeps_every_feature(self, tmp_path):
         src = tmp_path / "dense.geojsonl"
+        # Random attributes do not compress, so the one tile is far past 500 KB.
+        rng = random.Random(383)
         with open(src, "w") as f:
             for i in range(20_000):
                 f.write(json.dumps({
                     "type": "Feature",
-                    "properties": {"_cng_fid": i, "note": f"{i:06d}" * 40},
+                    "properties": {"_cng_fid": i, "note": rng.randbytes(120).hex()},
                     "geometry": {"type": "Point",
                                  "coordinates": [-122.27 + (i % 141) * 1e-5, 37.87 + (i // 141) * 1e-5]},
                 }) + "\n")
