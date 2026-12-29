@@ -157,3 +157,90 @@ def test_cli(parquet, tmp_path, monkeypatch):
                                       "--parquet", parquet, "--output", str(out), "--size", "256"])
     cli.main()
     assert _png(out.read_bytes()).shape == (192, 256, 3)
+
+
+# --- One long line that doubles back on itself (#408) ---------------------------
+
+@pytest.fixture(scope="module")
+def track(tmp_path_factory):
+    """One LINESTRING of 300,000 vertices: 1,000 noisy passes back and forth
+    across two degrees, each from and to a random latitude, so the passes cross
+    one another thousands of times, like a GPS track of an animal commuting."""
+    rng = np.random.default_rng(408)
+    xs, ys = [], []
+    for k in range(1000):
+        x0, x1 = (-121.0, -119.0) if k % 2 == 0 else (-119.0, -121.0)
+        y0, y1 = rng.uniform(36.0, 36.5, 2)
+        t = np.linspace(0, 1, 300)
+        xs.append(x0 + (x1 - x0) * t + rng.normal(0, 1e-4, 300))
+        ys.append(y0 + (y1 - y0) * t + rng.normal(0, 1e-4, 300))
+    coords = np.column_stack([np.concatenate(xs), np.concatenate(ys)])
+    wkt = "LINESTRING (" + ", ".join(f"{x:.6f} {y:.6f}" for x, y in coords) + ")"
+    path = tmp_path_factory.mktemp("track") / "track.parquet"
+    con = duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial")
+    con.execute(f"COPY (SELECT 1 AS id, ST_GeomFromText(?) AS geom) TO '{path}' (FORMAT PARQUET)", [wkt])
+    return str(path)
+
+
+def _line_style():
+    return {"version": 8, "sources": {"data": {"type": "vector", "url": "pmtiles://t.pmtiles"}},
+            "layers": [{"id": "lines", "type": "line", "source": "data", "source-layer": "t",
+                        "paint": {"line-color": "#1565c0", "line-width": 1}}]}
+
+
+class TestLongLine:
+    @pytest.mark.timeout(60)
+    def test_lines_simplify_without_preserving_topology(self, track):
+        """About 2 vertices a pass. Preserving topology keeps far more on a line
+        that crosses itself, and is too slow on this one to run here (#408)."""
+        from cng_datasets.vector.thumbnail import _simplified_sql
+        con = duckdb.connect()
+        con.execute("LOAD spatial")
+        tol = 2.0 / 512 / 2                       # half a pixel of the track's frame, in degrees
+        kept = con.execute(f"SELECT ST_NPoints({_simplified_sql('geom', tol)}) FROM '{track}'").fetchall()[0][0]
+        print(f"kept {kept:,} of 300,000 vertices")
+        assert kept < 15_000
+
+    def test_small_polygons_still_preserve_topology(self):
+        from cng_datasets.vector.thumbnail import _simplified_sql
+        con = duckdb.connect()
+        con.execute("LOAD spatial")
+        tiny = "ST_MakeEnvelope(0, 0, 0.001, 0.001)"
+        empty = con.execute(f"SELECT ST_IsEmpty({_simplified_sql(tiny, 0.01)})").fetchall()[0][0]
+        assert not empty
+
+    @pytest.mark.timeout(300)
+    def test_draws_in_bounded_time_and_memory(self, track):
+        import resource
+        import time
+        t = time.time()
+        img = _png(render_thumbnail(_line_style(), track))
+        took = time.time() - t
+        peak_gb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6
+        print(f"drew the track in {took:.1f} s; process peak RSS {peak_gb:.2f} GB")
+        blue = (np.abs(img.astype(int) - [21, 101, 192]).sum(-1) < 60).mean()
+        assert blue > 0.05                        # the passes cover the frame's middle band
+        assert took < 10 and peak_gb < 1.5        # main took 36 s and 3.8 GB here
+
+    def test_a_translucent_line_counts_once_where_it_crosses_itself(self, tmp_path):
+        """MapLibre draws one feature once: its own crossings do not darken."""
+        path = tmp_path / "x.parquet"
+        con = duckdb.connect()
+        con.execute("INSTALL spatial; LOAD spatial")
+        con.execute(f"COPY (SELECT 1 AS id, ST_GeomFromText('LINESTRING (-121 36, -119 38, -119 36, "
+                    f"-121 38, -121 36.5, -119 37.5)') AS geom) TO '{path}' (FORMAT PARQUET)")
+        sty = _line_style()
+        sty["layers"][0]["paint"].update({"line-color": "#000000", "line-opacity": 0.5})
+        img = _png(render_thumbnail(sty, str(path)))
+        drawn = {tuple(p) for p in img.reshape(-1, 3)} - {(244, 244, 242)}
+        assert drawn == {(122, 122, 121)}
+
+    @pytest.mark.parametrize("width,expected", [(1, 1), (3, 3), (5, 5)])
+    def test_line_width_is_drawn_on_the_raster(self, width, expected):
+        from cng_datasets.vector.thumbnail import _widen
+        count = np.zeros((21, 21), dtype=np.uint16)
+        count[10, :] = 1
+        widened = _widen(count, int(width / 2))
+        assert (widened[:, 10] > 0).sum() == expected
+        assert widened.max() == 1

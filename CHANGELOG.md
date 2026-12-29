@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`vector-thumbnail` no longer runs out of memory on long lines that cross themselves** (#408). One GPS track of 3.9M vertices from the Movebank tracks was OOM-killed at 128 GiB. Line layers were drawn as an `ST_Buffer` of the line, and GEOS nodes every crossing of a line that keeps doubling back. Lines are now drawn as they are, one pixel wide with all-touched, and lines wider than a pixel are widened on the raster. GDAL burns a pixel once per feature, so overlapping translucent features still blend as before. Lines and points are also simplified with `ST_Simplify` rather than `ST_SimplifyPreserveTopology`, which kept 1.4M of that track's vertices against 6,138; polygons still preserve topology, so small ones do not vanish. That track now draws in 4.7 s and 0.84 GB, and the five longest tracks (3.1M–3.9M vertices each) in 14.3 s and 2.66 GB.
+
 ## [0.22.9] - 2026-12-29
 
 ### Added
