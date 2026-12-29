@@ -25,6 +25,7 @@ All cluster-specific values in generated Kubernetes job specs default to NRP Nau
 | `armada_queue` | the namespace | Armada queue for `--backend armada` or `auto` |
 | `armada_max_cpu`, `armada_max_memory` | `16`, `32Gi` | Largest Armada pod the cluster admits; generation refuses a bigger one. Empty turns the check off |
 | `armada_lookout_url` | `https://armada-lookout.nrp-nautilus.io` | Armada web UI printed after generating an Armada workflow. Empty prints nothing |
+| `armada_chunks_per_job` | `8` in the `nrp` profile and with no profile; `1` in any profile that leaves it out | Hex chunks each Armada job runs in turn, for a raster or mdim fan-out chunked below h0 (#393). NRP rate-limits Armada pods and asks for jobs of 10+ minutes. `--chunks-per-job` overrides it, and is the only way to bundle vector or h0-level hex jobs |
 | `armada_requeues_preempted` | `false` | Whether the Armada server requeues a preempted job. NRP's does not, and the generator warns that a preemptible unit is lost when preempted; set `true` on a server that requeues |
 
 ### Profile Files (recommended for repeated use)
