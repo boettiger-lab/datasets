@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.7] - 2026-12-29
+
 ### Added
 - **Coarse hex rollups as a pipeline step** (#391). `workflow` and `raster-workflow` take `--rollup-resolution R[,R...]`, which adds a step after the hex that writes `<dataset>/rollup-h<R>/h0=<cell>/data_0.parquet`: the hex summarised to resolution R once, so a query joining at R no longer reads and groups every native row. Measured queries ran 10-14x faster (SchmidtDSE/geo-workflows#1128). The default coverage form gives, per coarse cell and group, the native cells touched (`n_h<native>`), the area covered (`covered_km2`, using `cover_frac` or `frac` where the hex has one) and `covered_share`. `--rollup-value-column` sums a numeric column instead. `--rollup-group-column` gives one row per value, and each `--rollup-union NAME=WHERE` a precomputed combined group, since unions do not add across groups. `--rollup-cover-combine max|sum` sets how a group's overlapping features combine in one native cell, `max` by default. `--rollup-where` filters the hex rows. The step is an indexed Job of 122 short pods, one per h0 cell, and each pod checks that the rows add up to the source before writing. Each also writes `<dataset>/rollup-h<R>.stac-asset.json`, a STAC asset for the collection with `h3:native_resolution`, `table:columns` and an example join. The checksums step covers the rollups. `cng-datasets rollup` runs one partition by hand. On one partition of `ebsa-2023-high-seas`, the step reproduces #1128's published rollup exactly. Rollups of `--years` raster builds are not supported yet.
 
@@ -519,6 +521,7 @@ First release published to PyPI (`pip install cng-datasets`) via trusted publish
 - Resolution override behavior with helpful messages
 - Memory efficiency for large polygon processing
 
+[0.22.7]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.7
 [0.22.6]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.6
 [0.22.5]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.5
 [0.22.4]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.4
