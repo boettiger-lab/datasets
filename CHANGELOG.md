@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.6] - 2026-12-29
+
 ### Changed
 - **On NRP, each Armada job runs 8 sub-h0 hex chunks in turn** (#393). A raster or mdim build chunked below h0 (`--chunk-resolution`) on `--backend armada` emitted one Armada job per chunk: a 7-year global build was 5,894 jobs of about 75 seconds. A burst of ~29k such jobs overloaded NRP's control plane, and NRP now limits Armada to 1 pod/s per queue and asks for jobs of 10+ minutes. Each job now runs several consecutive chunks, each in its own shell, so pods are the same size, run K times as long and number 1/K as many. A failed chunk does not stop the rest of its job; the job exits non-zero at the end, and `gapfill` re-runs exactly the chunks with no marker, in jobs of the same size. `--chunks-per-job K` sets the count on `workflow`, `raster-workflow`, `mdim-workflow`, `armada-hex` and `gapfill`, and `--chunks-per-job 1` restores one job per chunk. The default comes from the profile's new `armada_chunks_per_job`: 8 in the `nrp` profile and with no profile, 1 in a profile that leaves it out. It applies only to fan-outs chunked below h0: h0-level raster pods run for hours, and a vector chunk's runtime depends on the plan, so those bundle only when asked. The count is recorded on the hex Job as the `cng-datasets/armada-chunks-per-job` annotation, where `armada-hex` and `gapfill` read it. The k8s backend is unchanged. With bundling, a marker's elapsed time and mean cpu cover the job up to that chunk, so the usage summary's slowest pod is the slowest job.
 
@@ -514,6 +516,7 @@ First release published to PyPI (`pip install cng-datasets`) via trusted publish
 - Resolution override behavior with helpful messages
 - Memory efficiency for large polygon processing
 
+[0.22.6]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.6
 [0.22.5]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.5
 [0.22.4]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.4
 [0.22.3]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.3
