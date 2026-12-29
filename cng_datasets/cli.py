@@ -181,6 +181,8 @@ def main():
     mdim_wf.add_argument("--backend", choices=["k8s", "armada", "auto"], default="k8s")
     mdim_wf.add_argument("--armada-queue", default=None)
     mdim_wf.add_argument("--armada-priority-class", default=None)
+    mdim_wf.add_argument("--chunks-per-job", type=int, default=None, metavar="K",
+                         help="Hex chunks each Armada job runs in turn (#393). NRP rate-limits Armada pods, so short chunks go several to a job. Default: the profile's armada_chunks_per_job (8 on NRP) for a fan-out chunked below h0, else 1. Keep a job well inside Armada's 6-hour limit.")
     mdim_wf.add_argument("--profile", default=None)
 
     # Raster processing command
@@ -316,6 +318,9 @@ def main():
     gapfill_parser.add_argument("--output", required=True, metavar="YAML", help="Where to write the gap-fill job set")
     gapfill_parser.add_argument("--queue", default=None, help="Armada queue (default: the Job's namespace)")
     gapfill_parser.add_argument("--job-set-id", default=None, help="Armada job set id (default: <job name>-gapfill)")
+    gapfill_parser.add_argument("--chunks-per-job", type=int, default=None, metavar="K",
+                                help="Missing chunks each Armada job re-runs in turn (default: what the "
+                                     "hex manifest recorded, #393)")
     gapfill_parser.add_argument("--armada-priority-class", default=None, metavar="CLASS",
                                 help="Armada priority class for the re-run; a shorthand ('default', "
                                      "'preemptible', 'high') or a literal class name")
@@ -353,6 +358,9 @@ def main():
     armada_hex_parser.add_argument(
         "--batch-size", type=int, default=None,
         help="Armada jobs per file (default 500)")
+    armada_hex_parser.add_argument(
+        "--chunks-per-job", type=int, default=None, metavar="K",
+        help="Hex chunks each Armada job runs in turn (default: what the workflow recorded, #393)")
 
     k8s_parser = subparsers.add_parser("k8s", help="Generate Kubernetes job")
     k8s_parser.add_argument("--job-name", required=True, help="Job name")
@@ -446,6 +454,10 @@ def main():
     workflow_parser.add_argument("--pmtiles-storage", type=str, default="50Gi",
                                  help="With --pmtiles-chunks: ephemeral storage per PMTiles pod (default: 50Gi)")
     workflow_parser.add_argument("--backend", choices=["k8s", "armada"], default="k8s", help="Job backend: 'k8s' for standard Kubernetes Jobs (default), 'armada' for Armada queue submission")
+    workflow_parser.add_argument("--chunks-per-job", type=int, default=None, metavar="K",
+                                 help="Hex chunks each Armada job runs in turn with --backend armada (#393). "
+                                      "Default 1: a vector chunk's runtime depends on the plan. Keep a job "
+                                      "well inside Armada's 6-hour limit.")
     workflow_parser.add_argument("--armada-queue", default=None, metavar="QUEUE", help="Armada queue when --backend armada/auto. Defaults to --namespace: NRP maps queues one-to-one onto namespaces, but they are separate fields in a job set, so set this to submit to a queue that is not named after the namespace the pods land in.")
     workflow_parser.add_argument("--armada-priority-class", default=None, metavar="CLASS", help="Armada priority class when --backend armada: a shorthand ('default', 'preemptible', 'high') or a literal class name. Default is non-preemptible 'armada-default' — preempted Armada jobs are not rescheduled and k8s Job-level retry settings do not survive conversion")
     # Cluster/storage configuration flags
@@ -569,6 +581,8 @@ def main():
                                              "the dataset's size.")
     raster_workflow_parser.add_argument("--merge-storage", type=str, default="100Gi",
                                         help="Ephemeral storage request/limit for the merge job pod (default: 50Gi, the house limit)")
+    raster_workflow_parser.add_argument("--chunks-per-job", type=int, default=None, metavar="K",
+                                        help="Hex chunks each Armada job runs in turn (#393). NRP rate-limits Armada pods, so short chunks go several to a job. Default: the profile's armada_chunks_per_job (8 on NRP) for a fan-out chunked below h0, else 1. Keep a job well inside Armada's 6-hour limit.")
     raster_workflow_parser.add_argument("--armada-queue", default=None, metavar="QUEUE", help="Armada queue when --backend armada/auto. Defaults to --namespace: NRP maps queues one-to-one onto namespaces, but they are separate fields in a job set, so set this to submit to a queue that is not named after the namespace the pods land in.")
     raster_workflow_parser.add_argument("--armada-priority-class", default=None, metavar="CLASS", help="Armada priority class when --backend armada: a shorthand ('default', 'preemptible', 'high') or a literal class name. Default is non-preemptible 'armada-default' — preempted Armada jobs are not rescheduled and k8s Job-level retry settings do not survive conversion")
     # Cluster/storage configuration flags
@@ -755,7 +769,8 @@ def _dispatch(args):
     elif args.command == "armada-hex":
         from .k8s.armada import armada_hex_from_plan
         files = armada_hex_from_plan(args.spec, chunks=args.chunks,
-                                     batch_size=args.batch_size)
+                                     batch_size=args.batch_size,
+                                     chunks_per_job=args.chunks_per_job)
         print(f"\nSubmit {len(files)} file(s):")
         for f in files:
             print(f"  armadactl submit {f}")
@@ -841,6 +856,7 @@ def _dispatch(args):
             backend=args.backend,
             armada_queue=args.armada_queue,
             armada_priority_class=args.armada_priority_class,
+            chunks_per_job=args.chunks_per_job,
             profile=args.profile,
             generation_command=generation_command,
         )
@@ -952,6 +968,7 @@ def _dispatch(args):
             queue=args.queue,
             job_set_id=args.job_set_id,
             priority_class=args.armada_priority_class,
+            chunks_per_job=args.chunks_per_job,
         )
         # Non-zero when there were gaps, so a pipeline step can branch on it
         # without parsing the output.
@@ -1051,6 +1068,7 @@ def _dispatch(args):
             csv_sample_size=args.csv_sample_size,
             backend=args.backend,
             armada_priority_class=args.armada_priority_class,
+            chunks_per_job=args.chunks_per_job,
             armada_queue=args.armada_queue,
             hex_storage=args.hex_storage,
             repartition_storage=args.repartition_storage,
@@ -1123,6 +1141,7 @@ def _dispatch(args):
             years=args.years,
             backend=args.backend,
             armada_priority_class=args.armada_priority_class,
+            chunks_per_job=args.chunks_per_job,
             armada_queue=args.armada_queue,
             profile=args.profile,
             s3_endpoint=args.s3_endpoint,

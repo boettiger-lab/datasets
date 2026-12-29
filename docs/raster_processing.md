@@ -588,6 +588,12 @@ A sub-h0 build adds a `merge-chunks` step that restores the published
 indexed Job exceeds the namespace pod guideline; `--backend auto` routes the build to
 Armada at that point.
 
+On Armada each job runs several consecutive chunks in turn, each in its own shell
+(`--chunks-per-job`, 8 on NRP, #393). NRP limits Armada to 1 pod/s per queue and asks for
+jobs of 10 minutes or more, and a sub-h0 chunk often takes about a minute. A failed chunk
+does not stop the rest of its job; the job fails at the end and `gapfill` re-runs the
+missing chunks. Keep K times the slowest chunk well inside Armada's 6-hour limit.
+
 Each pod reads only its own window of the source COG rather than copying the whole file
 (`--window-reads auto`, the default for a remote source), so total transfer follows the
 data rather than the number of pods. `--window-reads never` restores whole-file copies.
@@ -615,7 +621,8 @@ the same shape. With `--years` each year is its own fan-out and gets
 
 On Armada, a preempted job is not rescheduled and converted jobs carry no retry budget.
 `cng-datasets gapfill` reads the markers on S3 and writes an Armada job set that re-runs
-exactly the missing chunks. It exits 0 when nothing is missing and 1 when it wrote a job set:
+exactly the missing chunks, as many to a job as the hex step ran (`--chunks-per-job`
+overrides). It exits 0 when nothing is missing and 1 when it wrote a job set:
 
 ```bash
 cng-datasets gapfill \

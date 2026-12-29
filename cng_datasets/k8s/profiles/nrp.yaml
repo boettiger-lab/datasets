@@ -22,6 +22,12 @@ priority_class: ""
 # negative-priority pods, so a request above a short pod's use breaks no rule
 # (#395). Other profiles leave this out, since the class exists only on NRP.
 short_unit_priority_class: opportunistic
+# Hex chunks each Armada job runs in turn, for a fan-out chunked below h0
+# (#393). After ~29k short Armada jobs overloaded NRP's control plane, NRP
+# limits Armada to 1 pod/s per queue and asks for jobs of 10+ minutes. A
+# sub-h0 raster chunk runs 30-110 s, so 8 make a job of about 10 minutes.
+# Other profiles leave this out and get 1.
+armada_chunks_per_job: 8
 namespace: geo-workflows
 node_affinity: gpu-avoid
 # No nodeSelector: gpu-avoid places pods on NRP.

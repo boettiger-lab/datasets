@@ -450,6 +450,7 @@ def generate_gapfill(
     queue: Optional[str] = None,
     job_set_id: Optional[str] = None,
     priority_class: Optional[str] = None,
+    chunks_per_job: Optional[int] = None,
 ) -> List[int]:
     """
     Emit an Armada job set that re-runs exactly the chunks that never completed.
@@ -475,6 +476,8 @@ def generate_gapfill(
         queue: Armada queue (default: the Job's namespace).
         job_set_id: Job set id (default: `<job name>-gapfill`).
         priority_class: Armada priority class for the re-run.
+        chunks_per_job: Missing chunks each Armada job re-runs in turn (#393).
+            None takes what the generator recorded on the hex manifest.
 
     Returns:
         The chunk indices the job set re-runs; empty when nothing is missing.
@@ -506,6 +509,7 @@ def generate_gapfill(
         job_set_id=job_set_id or f"{name}-gapfill",
         priority_class=priority_class,
         indices=missing,
+        chunks_per_job=chunks_per_job,
     )
     save_armada_yaml(armada_spec, output_path)
 
@@ -513,7 +517,7 @@ def generate_gapfill(
     more = f" (+{len(missing) - 20} more)" if len(missing) > 20 else ""
     print(f"\n⚠ {len(missing)} of {expect_chunks} chunks never completed")
     print(f"  Indices: {shown}{more}")
-    print(f"  Wrote {output_path} — submit with:")
+    print(f"  Wrote {output_path}: {len(armada_spec['jobs'])} Armada job(s). Submit with:")
     print(f"    armadactl submit {output_path}")
     print("  Then rerun the merge; re-running a chunk is idempotent.")
     return missing

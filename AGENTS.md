@@ -139,7 +139,10 @@ counts pods alive at one moment, and an indexed Job creates at most
 `--max-parallelism 61` is fine. Completions carry a separate ~200 guideline for
 a different reason (etcd pressure on one indexed Job); past it, use
 `--backend auto` to route to Armada, where microslicing into thousands of small
-units is the intended shape.
+units is the intended shape. On NRP each Armada job runs 8 of those units in turn
+(`--chunks-per-job`, #393): NRP limits Armada to 1 pod/s per queue and asks for
+jobs of 10+ minutes, after a burst of ~29k short jobs overloaded its control
+plane. Do not lower it to 1 for a large fan-out.
 
 `tests/test_k8s_workflows.py::TestResourceNorms` asserts this against the
 emitted manifests, so a new default cannot quietly exceed it.
