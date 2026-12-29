@@ -468,6 +468,19 @@ def main():
     workflow_parser.add_argument("--pmtiles-split-zoom", type=int, default=None, metavar="Z",
                                  help="With --pmtiles-chunks: the first zoom the parts build; the overview "
                                       "builds every zoom below it (default 7)")
+    workflow_parser.add_argument("--pmtiles-max-zoom", type=int, default=None, metavar="Z",
+                                 help="Highest PMTiles zoom (default: H3 resolution + 3, e.g. z13 at res 10)")
+    workflow_parser.add_argument("--pmtiles-min-zoom", type=int, default=None, metavar="Z",
+                                 help="Lowest PMTiles zoom (default 0). With --pmtiles-chunks, setting it to "
+                                      "the split zoom leaves out the overview (#383)")
+    workflow_parser.add_argument("--pmtiles-columns", default=None, metavar="COL[,COL...]",
+                                 help="Attributes the tiles carry (default: all). _cng_fid is always kept, "
+                                      "so tiles still join to the GeoParquet and hex (#383)")
+    workflow_parser.add_argument("--pmtiles-no-drop", action="store_true",
+                                 help="Keep every feature in the high zooms: no dropping or coalescing, and "
+                                      "no tile size or feature limit. Applies to the parts of a chunked "
+                                      "build, or every zoom of a single-pod one; dense tiles grow past "
+                                      "500 KB instead of losing features (#383)")
     workflow_parser.add_argument("--pmtiles-storage", type=str, default="50Gi",
                                  help="With --pmtiles-chunks: ephemeral storage per PMTiles pod (default: 50Gi)")
     workflow_parser.add_argument("--backend", choices=["k8s", "armada"], default="k8s", help="Job backend: 'k8s' for standard Kubernetes Jobs (default), 'armada' for Armada queue submission")
@@ -1156,6 +1169,11 @@ def _dispatch(args):
             repartition_memory=args.repartition_memory,
             pmtiles_chunks=args.pmtiles_chunks,
             pmtiles_split_zoom=args.pmtiles_split_zoom,
+            pmtiles_max_zoom=args.pmtiles_max_zoom,
+            pmtiles_min_zoom=args.pmtiles_min_zoom,
+            pmtiles_columns=([c for c in args.pmtiles_columns.split(",") if c.strip()]
+                             if args.pmtiles_columns else None),
+            pmtiles_no_drop=args.pmtiles_no_drop,
             pmtiles_storage=args.pmtiles_storage,
             profile=args.profile,
             s3_endpoint=args.s3_endpoint,
