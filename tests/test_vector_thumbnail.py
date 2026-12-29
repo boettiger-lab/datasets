@@ -221,4 +221,26 @@ class TestLongLine:
         print(f"drew the track in {took:.1f} s; process peak RSS {peak_gb:.2f} GB")
         blue = (np.abs(img.astype(int) - [21, 101, 192]).sum(-1) < 60).mean()
         assert blue > 0.05                        # the passes cover the frame's middle band
-        assert peak_gb < 3
+        assert took < 10 and peak_gb < 1.5        # main took 36 s and 3.8 GB here
+
+    def test_a_translucent_line_counts_once_where_it_crosses_itself(self, tmp_path):
+        """MapLibre draws one feature once: its own crossings do not darken."""
+        path = tmp_path / "x.parquet"
+        con = duckdb.connect()
+        con.execute("INSTALL spatial; LOAD spatial")
+        con.execute(f"COPY (SELECT 1 AS id, ST_GeomFromText('LINESTRING (-121 36, -119 38, -119 36, "
+                    f"-121 38, -121 36.5, -119 37.5)') AS geom) TO '{path}' (FORMAT PARQUET)")
+        sty = _line_style()
+        sty["layers"][0]["paint"].update({"line-color": "#000000", "line-opacity": 0.5})
+        img = _png(render_thumbnail(sty, str(path)))
+        drawn = {tuple(p) for p in img.reshape(-1, 3)} - {(244, 244, 242)}
+        assert drawn == {(122, 122, 121)}
+
+    @pytest.mark.parametrize("width,expected", [(1, 1), (3, 3), (5, 5)])
+    def test_line_width_is_drawn_on_the_raster(self, width, expected):
+        from cng_datasets.vector.thumbnail import _widen
+        count = np.zeros((21, 21), dtype=np.uint16)
+        count[10, :] = 1
+        widened = _widen(count, int(width / 2))
+        assert (widened[:, 10] > 0).sum() == expected
+        assert widened.max() == 1

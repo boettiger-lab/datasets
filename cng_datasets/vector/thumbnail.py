@@ -356,6 +356,23 @@ def _simplified_sql(geom: str, tolerance: float) -> str:
             f"ELSE ST_Simplify({geom}, {tolerance!r}) END")
 
 
+def _widen(count: np.ndarray, radius: int) -> np.ndarray:
+    """*count* dilated by a disc of *radius* pixels: each pixel takes the
+    largest count within reach. A line layer is drawn one pixel wide and
+    widened here, so a line wider than a pixel needs no ``ST_Buffer`` (#408)."""
+    if radius < 1:
+        return count
+    out = count.copy()
+    h, w = count.shape
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            if (dy or dx) and dy * dy + dx * dx <= radius * radius:
+                ys, yd = (slice(0, h - dy), slice(dy, h)) if dy >= 0 else (slice(-dy, h), slice(0, h + dy))
+                xs, xd = (slice(0, w - dx), slice(dx, w)) if dx >= 0 else (slice(-dx, w), slice(0, w + dx))
+                np.maximum(out[yd, xd], count[ys, xs], out=out[yd, xd])
+    return out
+
+
 def render_thumbnail(style: dict, parquet: str, size: int = SIZE,
                      background: str = BACKGROUND) -> bytes:
     """A PNG of ``parquet`` drawn with ``style``, ``size`` x ``3/4 size`` pixels."""
@@ -442,12 +459,18 @@ def render_thumbnail(style: dict, parquet: str, size: int = SIZE,
             con.execute("CREATE OR REPLACE TEMP TABLE cls AS SELECT unnest(?) AS rid, unnest(?) AS cls",
                         [[rids[i] for i in np.flatnonzero(keep)], index[keep].tolist()])
             t = lay["type"]
-            half = max(float(width_px), 1.0) * px / 2
+            radius = 0
             if t == "fill":
                 shape = "geom"
-            elif t == "line":  # a line layer over polygons draws their boundaries
-                shape = (f"ST_Buffer(CASE WHEN ST_Dimension(geom) = 2 THEN ST_Boundary(geom) "
-                         f"ELSE geom END, {half})")
+            elif t == "line":
+                # A line layer over polygons draws their boundaries. Lines are
+                # drawn as they are, one pixel wide with all-touched, and
+                # widened on the raster. Buffering a line that crosses itself
+                # makes GEOS node every crossing: one GPS track ran past 100 GB
+                # (#408). GDAL burns a pixel once per feature, crossings and
+                # vertices included, so overlapping features still blend.
+                shape = "CASE WHEN ST_Dimension(geom) = 2 THEN ST_Boundary(geom) ELSE geom END"
+                radius = int(max(float(width_px), 1.0) / 2)
             else:
                 shape = f"ST_Buffer(geom, {max(float(width_px), 1.0) * px})"
             fgb = os.path.join(tmp, f"layer{n}.fgb")
@@ -463,7 +486,7 @@ def render_thumbnail(style: dict, parquet: str, size: int = SIZE,
                 mem.SetGeoTransform([bounds[0], px, 0, bounds[3], 0, -px])
                 mem.SetProjection(srs.ExportToWkt())
                 gdal.Rasterize(mem, fgb, burnValues=[1], where=f"cls = {k}", add=True, allTouched=True)
-                count = mem.GetRasterBand(1).ReadAsArray().astype(float)
+                count = _widen(mem.GetRasterBand(1).ReadAsArray(), radius).astype(float)
                 mem = None
                 hit = count > 0
                 if hit.any():
