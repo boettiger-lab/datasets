@@ -48,7 +48,7 @@ docs = [
     "furo",
     "myst-parser",
     "sphinx-autobuild",
-    "linkify-it-py",
+    "linkify-it-py<3",
 ]
 
 [project.urls]
