@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **GeoParquet output is always 2D** (#437). Layers that declare Z or M were already flattened, but a GeoParquet source, or a layer of generic geometry type, kept its Z, except on features split at 180° or closed round a pole, which lost it. One column then mixed 2D and 3D geometry. Every source is now flattened.
+
+### Fixed
+- **Features 180° wide or more that cross the antimeridian are split there** (#436). Convert took a line or polygon in a projected source that crosses 180° and is this wide (a ship track round Antarctica in EPSG:3031, say) for one that does not cross, and wrote it with an edge running the long way round. Nothing failed, but the hex was wrong: at res 3 a 200° line got 67 cells beyond its own 87, and a 200° polygon lost 203 of its 290 cells and gained 279 others. Longitude is now followed along each line and ring, so a crosser is cut at 180° whatever its width. This also finds a small crossing part of a multi-part feature whose other parts are far away. Layers with such features need converting and hexing again.
+
 ## [0.23.0] - 2026-12-30
 
 ### Changed

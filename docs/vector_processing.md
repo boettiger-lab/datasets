@@ -37,7 +37,7 @@ hexbuild-convert-to-parquet https://example.com/parks.gdb s3://my-bucket/parks.p
 |---|---|---|
 | `--layer` | the only layer | Layer of a multi-layer source |
 | `--id-column` | auto-detected | Id column to keep. Without one, a `_cng_fid` column is added (`--no-force-id` skips it) |
-| `--target-crs` | `EPSG:4326` | Output CRS. Features that cross the antimeridian are split at 180° after reprojection |
+| `--target-crs` | `EPSG:4326` | Output CRS. Features that cross the antimeridian are split at 180° after reprojection. Z and M values are dropped |
 | `--simplify-tolerance` | none | Simplify geometry, in target-CRS units (0.0001° ≈ 10 m), for very high-vertex sources |
 | `--trim-strings` | off | Strip whitespace from every string column, which otherwise silently breaks equality filters |
 | `--lat-column`, `--lon-column` | auto-detected | Coordinate columns of a CSV of points |
