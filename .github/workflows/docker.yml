@@ -19,37 +19,29 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  # The name recipes and generated manifests pull. The repo is moving to
-  # SchmidtDSE/hexbuild (#427); every tag is still copied here afterwards.
-  LEGACY_IMAGE: ghcr.io/boettiger-lab/datasets
 
 jobs:
   # Image names must be lowercase, and `github.repository` keeps the owner's
   # capitals (SchmidtDSE). Expressions cannot lowercase, so a step does.
-  names:
+  name:
     runs-on: ubuntu-latest
     permissions: {}
     outputs:
-      image: ${{ steps.names.outputs.image }}
-      mirror: ${{ steps.names.outputs.mirror }}
+      image: ${{ steps.name.outputs.image }}
     steps:
-      - name: Name the images
-        id: names
+      - name: Name the image
+        id: name
         env:
           REPO: ${{ github.repository }}
         run: |
-          image="$REGISTRY/${REPO,,}"
-          mirror=false
-          [ "$image" = "$LEGACY_IMAGE" ] || mirror=true
-          echo "image=$image"   >> "$GITHUB_OUTPUT"
-          echo "mirror=$mirror" >> "$GITHUB_OUTPUT"
+          echo "image=$REGISTRY/${REPO,,}" >> "$GITHUB_OUTPUT"
 
   # Each platform is built on a native runner and pushed by digest only; the
   # merge job then tags one multi-platform index over the digests (#374).
   # QEMU emulation would also work, but compiling tippecanoe and the GDAL
   # bindings under it takes hours.
   build:
-    needs: names
+    needs: name
     strategy:
       fail-fast: false
       matrix:
@@ -86,7 +78,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ needs.names.outputs.image }}
+          images: ${{ needs.name.outputs.image }}
 
       - name: Build and push by digest
         id: build
@@ -95,7 +87,7 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
-          outputs: type=image,name=${{ needs.names.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ needs.name.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
           cache-to: type=gha,mode=max,scope=${{ env.PLATFORM_PAIR }}
 
@@ -115,13 +107,11 @@ jobs:
           retention-days: 1
 
   merge:
-    needs: [names, build]
+    needs: [name, build]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-    outputs:
-      tags: ${{ steps.meta.outputs.tags }}
 
     steps:
       - name: Download digests
@@ -159,7 +149,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ needs.names.outputs.image }}
+          images: ${{ needs.name.outputs.image }}
           tags: |
             type=ref,event=branch
             type=ref,event=pr
@@ -176,7 +166,7 @@ jobs:
       - name: Create and push the multi-platform index
         working-directory: /tmp/digests
         env:
-          IMAGE: ${{ needs.names.outputs.image }}
+          IMAGE: ${{ needs.name.outputs.image }}
         run: |
           docker buildx imagetools create \
             $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
@@ -184,7 +174,7 @@ jobs:
 
       - name: Check both platforms are in the index
         env:
-          IMAGE: ${{ needs.names.outputs.image }}
+          IMAGE: ${{ needs.name.outputs.image }}
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           docker buildx imagetools inspect "$IMAGE:$VERSION"
@@ -192,42 +182,3 @@ jobs:
             | jq -r '[.manifests[].platform | select(.os != "unknown") | .os + "/" + .architecture] | sort | join(",")')
           echo "Platforms: $platforms"
           [ "$platforms" = "linux/amd64,linux/arm64" ] || { echo "::error::expected linux/amd64,linux/arm64"; exit 1; }
-
-  # GITHUB_TOKEN can only write packages of this repo's owner, so once the repo
-  # has moved, the old name needs a token from someone who can write to both.
-  # Without it this job fails, rather than leaving the old `latest` to go stale.
-  mirror:
-    needs: [names, merge]
-    if: needs.names.outputs.mirror == 'true' && !github.event.repository.fork
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - name: Check the token is set
-        env:
-          TOKEN: ${{ secrets.LEGACY_GHCR_TOKEN }}
-        run: |
-          [ -n "$TOKEN" ] || { echo "::error::LEGACY_GHCR_TOKEN is not set, so $LEGACY_IMAGE was not updated"; exit 1; }
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.LEGACY_GHCR_TOKEN }}
-
-      - name: Copy every tag to the old name
-        env:
-          TAGS: ${{ needs.merge.outputs.tags }}
-        run: |
-          digest() { docker buildx imagetools inspect "$1" --format '{{.Manifest.Digest}}'; }
-          [ -n "$TAGS" ] || { echo "::error::no tags to copy"; exit 1; }
-          while read -r src; do
-            dst="$LEGACY_IMAGE:${src##*:}"
-            docker buildx imagetools create -t "$dst" "$src"
-            a=$(digest "$src"); b=$(digest "$dst")
-            [ -n "$a" ] && [ "$a" = "$b" ] || { echo "::error::$dst is '$b', expected '$a'"; exit 1; }
-            echo "$dst $b"
-          done <<< "$TAGS"

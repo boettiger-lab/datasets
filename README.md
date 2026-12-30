@@ -16,7 +16,7 @@ Tools for converting large geospatial datasets into cloud-native formats indexed
 1. **The Python API** converts vector, raster and multidimensional data to H3 hex Parquet directly. It suits a small import, or a large single machine, with no orchestration at all.
 2. **The CLI** generates Kubernetes jobs that run the same Python code at scale on a cluster. You run one command locally, it writes the job YAML, and the cluster does the processing.
 
-Full documentation, including the API reference, is at **https://boettiger-lab.github.io/datasets/**.
+Full documentation, including the API reference, is at **https://schmidtdse.github.io/hexbuild/**.
 
 ## Installation
 
@@ -70,7 +70,7 @@ processor.create_cog()
 processor.process_all_h0_regions()   # writes wetlands/hex/h0=<cell>/data_0.parquet
 ```
 
-Inputs and outputs may be local paths or `s3://` URLs. See the [API reference](https://boettiger-lab.github.io/datasets/api_reference.html) for every option, and `cng_datasets.mdim` for NetCDF and Zarr cubes.
+Inputs and outputs may be local paths or `s3://` URLs. See the [API reference](https://schmidtdse.github.io/hexbuild/api_reference.html) for every option, and `cng_datasets.mdim` for NetCDF and Zarr cubes.
 
 ## Kubernetes Usage
 

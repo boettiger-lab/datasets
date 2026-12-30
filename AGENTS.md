@@ -244,7 +244,7 @@ spec:
           command: ["bash", "-c"]
           args:
             - |
-              git clone -q --depth 1 -b <branch> https://github.com/boettiger-lab/datasets.git /src && cd /src
+              git clone -q --depth 1 -b <branch> https://github.com/SchmidtDSE/hexbuild.git /src && cd /src
               pip install -q -e ".[dev]"
               python -m pytest tests/test_<area>.py -q -p no:cacheprovider
           resources:

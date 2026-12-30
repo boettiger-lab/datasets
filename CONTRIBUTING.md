@@ -14,8 +14,8 @@ Thank you for your interest in contributing to the CNG Datasets toolkit! This do
 
 1. Clone the repository:
 ```bash
-git clone https://github.com/boettiger-lab/datasets.git
-cd datasets
+git clone https://github.com/SchmidtDSE/hexbuild.git
+cd hexbuild
 ```
 
 2. Create and activate a virtual environment:
