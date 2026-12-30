@@ -9,7 +9,27 @@ CI (PRs #109–#111 each burned reruns on exactly this). Stub both with
 deterministic defaults so generation logic is exercised without any I/O.
 """
 
+import os
+
 import pytest
+
+
+def _tippecanoe_threads() -> str:
+    """A power of 2 no larger than the pod's CPU quota, capped at 128: what the
+    generated PMTiles jobs export (#77, #273). Left unset, tippecanoe sizes
+    itself from the node's cores, and on a 256-core node its shard count is
+    not a power of 2 and it aborts, which failed a test on one NRP node (#421)."""
+    try:
+        from cng_datasets.raster.cog import _cgroup_cpu_count
+        n = _cgroup_cpu_count() or 4
+    except Exception:
+        n = 4
+    n = max(1, min(int(n), 128))
+    return str(1 << (n.bit_length() - 1))
+
+
+# Tests that run tippecanoe inherit this, as the generated jobs' pods do.
+os.environ.setdefault("TIPPECANOE_MAX_THREADS", _tippecanoe_threads())
 
 
 @pytest.fixture(autouse=True)
