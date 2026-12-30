@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.13] - 2026-12-30
+
 ### Changed
 - **The repository moved to `SchmidtDSE/hexbuild`** (#427). Links, the docs site (https://schmidtdse.github.io/hexbuild/) and the default `git_repo` of the vector and raster workflows use the new address. Images are now published as `ghcr.io/schmidtdse/hexbuild`, which generated jobs pull by default. `ghcr.io/boettiger-lab/datasets` keeps every version up to 0.22.12 but is no longer updated, so its `latest` gets no further fixes: regenerate or repoint manifests that name it. The package is still `cng-datasets`.
 
@@ -549,6 +551,7 @@ First release published to PyPI (`pip install cng-datasets`) via trusted publish
 - Resolution override behavior with helpful messages
 - Memory efficiency for large polygon processing
 
+[0.22.13]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.22.13
 [0.22.12]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.12
 [0.22.11]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.11
 [0.22.10]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.10
