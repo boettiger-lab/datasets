@@ -1000,7 +1000,7 @@ def generate_dataset_workflow(
     bucket: str = None,
     output_dir: str = ".",
     namespace: Optional[str] = None,
-    image: str = "ghcr.io/boettiger-lab/datasets:latest",
+    image: str = "ghcr.io/schmidtdse/hexbuild:latest",
     git_repo: str = "https://github.com/SchmidtDSE/hexbuild.git",
     h3_resolution: Optional[int] = None,
     resolution_by_area: Optional[str] = None,
@@ -1513,7 +1513,7 @@ def generate_raster_workflow(
     bucket: str,
     output_dir: str = ".",
     namespace: Optional[str] = None,
-    image: str = "ghcr.io/boettiger-lab/datasets:latest",
+    image: str = "ghcr.io/schmidtdse/hexbuild:latest",
     git_repo: str = "https://github.com/SchmidtDSE/hexbuild.git",
     h3_resolution: int = 8,
     parent_resolutions: Optional[List[int]] = None,
@@ -2108,7 +2108,7 @@ echo "✓ Preprocess COG complete: {output_cog_url}"
         ],
         "containers": [{
             "name": "preprocess-cog",
-            "image": "ghcr.io/boettiger-lab/datasets:latest",
+            "image": "ghcr.io/schmidtdse/hexbuild:latest",
             "imagePullPolicy": "Always",
             "env": _s3_env_vars(config) + [
                 {"name": "GDAL_CACHEMAX", "value": "4096"},
@@ -2203,7 +2203,7 @@ def generate_mdim_workflow(
     bucket: str,
     output_dir: str = ".",
     namespace: Optional[str] = None,
-    image: str = "ghcr.io/boettiger-lab/datasets:latest",
+    image: str = "ghcr.io/schmidtdse/hexbuild:latest",
     h3_resolution: int = 6,
     parent_resolutions: Optional[List[int]] = None,
     hex_resampling: str = "mean",
@@ -2523,7 +2523,7 @@ cng-datasets merge-chunks \\
         "restartPolicy": "Never",
         "containers": [{
             "name": "merge-task",
-            "image": "ghcr.io/boettiger-lab/datasets:latest",
+            "image": "ghcr.io/schmidtdse/hexbuild:latest",
             "imagePullPolicy": "Always",
             "env": _s3_env_vars(config) + [
                 {"name": "GDAL_DATA", "value": "/usr/share/gdal"},
@@ -2646,7 +2646,7 @@ def _indexed_hex_job_spec(manager, dataset_name, command_str, env, resources,
     ignored, parallelism capped at the completions (#201)."""
     container = {
         "name": "hex-task",
-        "image": "ghcr.io/boettiger-lab/datasets:latest",
+        "image": "ghcr.io/schmidtdse/hexbuild:latest",
         "imagePullPolicy": "Always",
         "env": env,
         "command": ["bash", "-c", command_str],
@@ -2969,7 +2969,7 @@ def _generate_setup_bucket_job(manager, dataset_name, bucket, output_path, git_r
         "restartPolicy": "Never",
         "containers": [{
             "name": "setup-bucket-task",
-            "image": "ghcr.io/boettiger-lab/datasets:latest",
+            "image": "ghcr.io/schmidtdse/hexbuild:latest",
             "imagePullPolicy": "Always",
             "env": _s3_env_vars(config) + [
                 {"name": "BUCKET", "value": bucket}
@@ -3068,7 +3068,7 @@ cng-convert-to-parquet \\
         "restartPolicy": "Never",
         "containers": [{
             "name": "convert-task",
-            "image": "ghcr.io/boettiger-lab/datasets:latest",
+            "image": "ghcr.io/schmidtdse/hexbuild:latest",
             "imagePullPolicy": "Always",
             "env": _s3_env_vars(config) + [
                 {"name": "BUCKET", "value": bucket},
@@ -3229,7 +3229,7 @@ def _generate_pmtiles_job(manager, dataset_name, source_url, bucket, output_path
         "restartPolicy": "Never",
         "containers": [{
             "name": "pmtiles-task",
-            "image": "ghcr.io/boettiger-lab/datasets:latest",
+            "image": "ghcr.io/schmidtdse/hexbuild:latest",
             "imagePullPolicy": "Always",
             "env": _s3_env_vars(config) + [
                 {"name": "TMPDIR", "value": "/tmp"},
@@ -3358,7 +3358,7 @@ def _generate_pmtiles_chunked_jobs(manager, dataset_name, bucket, output_path, c
             "restartPolicy": "Never",
             "containers": [{
                 "name": name,
-                "image": "ghcr.io/boettiger-lab/datasets:latest",
+                "image": "ghcr.io/schmidtdse/hexbuild:latest",
                 "imagePullPolicy": "Always",
                 "env": _s3_env_vars(config) + [
                     {"name": "TMPDIR", "value": "/tmp"},
@@ -3514,7 +3514,7 @@ def _generate_plan_job(manager, dataset_name, bucket, output_path, plan_url,
         "restartPolicy": "Never",
         "containers": [{
             "name": "plan-task",
-            "image": "ghcr.io/boettiger-lab/datasets:latest",
+            "image": "ghcr.io/schmidtdse/hexbuild:latest",
             "imagePullPolicy": "Always",
             "env": _s3_env_vars(config) + [{"name": "BUCKET", "value": bucket}],
             "command": ["bash", "-c", plan_cmd],
@@ -3593,7 +3593,7 @@ def _generate_hex_job(manager, dataset_name, bucket, output_path, git_repo, chun
         "restartPolicy": "Never",
         "containers": [{
             "name": "hex-task",
-            "image": "ghcr.io/boettiger-lab/datasets:latest",
+            "image": "ghcr.io/schmidtdse/hexbuild:latest",
             "imagePullPolicy": "Always",
             "env": _s3_env_vars(config) + [
                 {"name": "TMPDIR", "value": "/tmp"},
@@ -3666,7 +3666,7 @@ def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_re
         "restartPolicy": "Never",
         "containers": [{
             "name": "repartition-task",
-            "image": "ghcr.io/boettiger-lab/datasets:latest",
+            "image": "ghcr.io/schmidtdse/hexbuild:latest",
             "imagePullPolicy": "Always",
             "env": _s3_env_vars(config) + [
                 {"name": "TMPDIR", "value": "/tmp"},
@@ -3749,7 +3749,7 @@ def _generate_checksums_job(manager, dataset_name, bucket, output_path, targets:
         "restartPolicy": "Never",
         "containers": [{
             "name": "checksums-task",
-            "image": "ghcr.io/boettiger-lab/datasets:latest",
+            "image": "ghcr.io/schmidtdse/hexbuild:latest",
             "imagePullPolicy": "Always",
             "env": _s3_env_vars(config),
             "command": ["bash", "-c", f"""set -e
@@ -3854,7 +3854,7 @@ def _generate_render_job(manager, dataset_name, bucket, output_path, cogs: List[
         "restartPolicy": "Never",
         "containers": [{
             "name": "render-task",
-            "image": "ghcr.io/boettiger-lab/datasets:latest",
+            "image": "ghcr.io/schmidtdse/hexbuild:latest",
             "imagePullPolicy": "Always",
             "env": _s3_env_vars(config),
             "command": ["bash", "-c", f"""set -e
@@ -4197,7 +4197,7 @@ def generate_sync_job(
     destination: str,
     output_file: str = "sync-job.yaml",
     namespace: Optional[str] = None,
-    image: str = "ghcr.io/boettiger-lab/datasets:latest",
+    image: str = "ghcr.io/schmidtdse/hexbuild:latest",
     cpu: str = "2",
     memory: str = "4Gi",
     dry_run: bool = False,
@@ -4212,7 +4212,7 @@ def generate_sync_job(
         output_file: Path to save the generated YAML file
         namespace: Kubernetes namespace (default: ClusterConfig's, geo-workflows,
             the same as the workflow generators; issue #312)
-        image: Container image with rclone (default: ghcr.io/boettiger-lab/datasets:latest)
+        image: Container image with rclone (default: ghcr.io/schmidtdse/hexbuild:latest)
         cpu: CPU request/limit (default: 2)
         memory: Memory request/limit (default: 4Gi)
         dry_run: If True, only show what would be synced without actually syncing

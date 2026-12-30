@@ -118,7 +118,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: worker
-          image: ghcr.io/boettiger-lab/datasets:latest
+          image: ghcr.io/schmidtdse/hexbuild:latest
           command: ["bash", "-c", "echo hello"]
           resources:
             requests:

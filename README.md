@@ -245,7 +245,7 @@ bucket/
 The CLI and all dependencies are packaged in a Docker image used by the k8s jobs:
 
 ```bash
-docker pull ghcr.io/boettiger-lab/datasets:latest
+docker pull ghcr.io/schmidtdse/hexbuild:latest
 ```
 
 ## Troubleshooting
@@ -271,7 +271,7 @@ kubectl get pods | grep OOM   # Check for memory issues
 The tests expect the GDAL, PROJ and DuckDB stack in the project's Docker image, so run them there:
 
 ```bash
-docker run --rm -v "$PWD":/app -w /app ghcr.io/boettiger-lab/datasets:latest \
+docker run --rm -v "$PWD":/app -w /app ghcr.io/schmidtdse/hexbuild:latest \
   bash -c 'pip install -q -e ".[dev]" && python -m pytest tests/ -q'
 ```
 

@@ -5063,8 +5063,8 @@ class TestBuildProvenance:
     def test_the_image_is_recorded_when_known(self, monkeypatch):
         from cng_datasets.provenance import build_metadata
         assert "image" not in build_metadata()
-        monkeypatch.setenv("CNG_IMAGE", "ghcr.io/boettiger-lab/datasets:0.8.0")
-        assert build_metadata()["image"] == "ghcr.io/boettiger-lab/datasets:0.8.0"
+        monkeypatch.setenv("CNG_IMAGE", "ghcr.io/schmidtdse/hexbuild:0.8.0")
+        assert build_metadata()["image"] == "ghcr.io/schmidtdse/hexbuild:0.8.0"
 
     @pytest.mark.timeout(30)
     def test_the_sql_fragment_survives_a_quote(self, monkeypatch):

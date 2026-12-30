@@ -51,13 +51,13 @@ The easiest way to use this package with full GDAL support is via Docker:
 
 ```bash
 # Pull the pre-built image
-docker pull ghcr.io/boettiger-lab/datasets:latest
+docker pull ghcr.io/schmidtdse/hexbuild:latest
 
 # Run interactively
-docker run -it --rm -v $(pwd):/data ghcr.io/boettiger-lab/datasets:latest bash
+docker run -it --rm -v $(pwd):/data ghcr.io/schmidtdse/hexbuild:latest bash
 
 # Or run a specific command
-docker run --rm -v $(pwd):/data ghcr.io/boettiger-lab/datasets:latest \
+docker run --rm -v $(pwd):/data ghcr.io/schmidtdse/hexbuild:latest \
   cng-datasets raster --input /data/input.tif --output-cog /data/output.tif
 ```
 

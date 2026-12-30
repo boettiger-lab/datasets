@@ -537,7 +537,7 @@ FROM parquet_kv_metadata('s3://bucket/dataset/hex/h0=*/data_0.parquet');
 
 `image` appears when the environment sets `CNG_IMAGE`; its absence means a local run.
 
-This exists because generated manifests pin `ghcr.io/boettiger-lab/datasets:latest`,
+This exists because generated manifests pin `ghcr.io/schmidtdse/hexbuild:latest`,
 which is rebuilt on **every push to `main`** — so the code that ran was not necessarily a
 released version, and nothing recorded which. When a build turns out to have been wrong,
 as with the multi-band mislabel in
