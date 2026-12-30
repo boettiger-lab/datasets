@@ -8,8 +8,8 @@ from unittest.mock import patch
 import pytest
 import yaml
 
-from cng_datasets.rollup import parse_unions, rollup_partition, run_rollup
-from cng_datasets.vector.h3_tiling import setup_duckdb_connection
+from hexbuild.rollup import parse_unions, rollup_partition, run_rollup
+from hexbuild.vector.h3_tiling import setup_duckdb_connection
 
 
 @pytest.fixture(scope="module")
@@ -156,9 +156,9 @@ class TestRunAndStac:
         assert run_rollup(dataset, [5], index=121) == {5: None}
 
     def test_cli(self, layer):
-        from cng_datasets.cli import main
+        from hexbuild.cli import main
         dataset = str(Path(layer["hex"]).parent)
-        argv = ["cng-datasets", "rollup", "--dataset-url", dataset, "--resolution", "5",
+        argv = ["hexbuild", "rollup", "--dataset-url", dataset, "--resolution", "5",
                 "--h0", str(layer["h0"]), "--union", "All=TRUE", "--cover-combine", "sum"]
         with patch.object(sys, "argv", argv):
             main()
@@ -175,7 +175,7 @@ class TestWorkflowStep:
                   cover_combine="max", label_column="rollup_group", memory="8Gi")
 
     def _vector(self, tmp_path, monkeypatch, **kwargs):
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         wf.generate_dataset_workflow(
             dataset_name="flood/zones", source_urls="https://s3-west.nrp-nautilus.io/b/x.gpkg",
@@ -189,7 +189,7 @@ class TestWorkflowStep:
         assert job["spec"]["completions"] == 122
         assert job["spec"]["completionMode"] == "Indexed"
         cmd = job["spec"]["template"]["spec"]["containers"][0]["command"][2]
-        assert ("cng-datasets rollup --dataset-url s3://b/flood/zones --hex-name hex "
+        assert ("hexbuild rollup --dataset-url s3://b/flood/zones --hex-name hex "
                 "--resolution 6,8 --group-column FLD_ZONE --where 'STATUS <> '\"'\"'Proposed'\"'\"''"
                 in cmd)
         assert "--union All=TRUE" in cmd and cmd.rstrip().endswith("--index ${JOB_COMPLETION_INDEX}")
@@ -212,8 +212,8 @@ class TestWorkflowStep:
 
     @pytest.mark.timeout(30)
     def test_raster_rollup_beside_its_hex(self, tmp_path, monkeypatch):
-        import cng_datasets.raster.cog as cog
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.raster.cog as cog
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
         wf.generate_raster_workflow(dataset_name="ras", source_urls="https://e.com/x.tif",
                                     bucket="b", output_dir=str(tmp_path), h0_subset=[50],
@@ -228,8 +228,8 @@ class TestWorkflowStep:
 
     @pytest.mark.timeout(30)
     def test_raster_years_refused(self, tmp_path, monkeypatch):
-        import cng_datasets.raster.cog as cog
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.raster.cog as cog
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
         with pytest.raises(ValueError, match="--years"):
             wf.generate_raster_workflow(dataset_name="ras", source_urls="https://e.com/x_{year}.tif",
@@ -238,10 +238,10 @@ class TestWorkflowStep:
 
     @pytest.mark.timeout(30)
     def test_cli_flags_reach_the_job(self, tmp_path, monkeypatch):
-        import cng_datasets.k8s.workflows as wf
-        from cng_datasets.cli import main
+        import hexbuild.k8s.workflows as wf
+        from hexbuild.cli import main
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
-        argv = ["cng-datasets", "workflow", "--dataset", "wdpa", "--source-url",
+        argv = ["hexbuild", "workflow", "--dataset", "wdpa", "--source-url",
                 "https://s3-west.nrp-nautilus.io/b/x.gpkg", "--bucket", "b",
                 "--h3-resolution", "9", "--output-dir", str(tmp_path),
                 "--rollup-resolution", "6", "--rollup-union", "All=TRUE",

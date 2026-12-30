@@ -185,7 +185,9 @@ class ClusterConfig:
 _BUILTIN_PROFILES_DIR = Path(__file__).parent / "profiles"
 
 # User profile directory
-_USER_PROFILES_DIR = Path.home() / ".config" / "cng-datasets" / "profiles"
+_USER_PROFILES_DIR = Path.home() / ".config" / "hexbuild" / "profiles"
+# Where profiles lived when the package was called cng-datasets; still read (#427)
+_LEGACY_USER_PROFILES_DIR = Path.home() / ".config" / "cng-datasets" / "profiles"
 
 
 def load_profile(name_or_path: str) -> Dict[str, Any]:
@@ -195,7 +197,8 @@ def load_profile(name_or_path: str) -> Dict[str, Any]:
 
     1. Treat as a file path if it ends in ``.yaml`` / ``.yml`` or contains
        a path separator — resolved relative to the current working directory.
-    2. ``~/.config/cng-datasets/profiles/<name>.yaml``
+    2. ``~/.config/hexbuild/profiles/<name>.yaml``, then the same name under
+       ``~/.config/cng-datasets/profiles/``, the package's old name
     3. Built-in profiles shipped with the package (currently: ``nrp``).
 
     Args:
@@ -218,6 +221,7 @@ def load_profile(name_or_path: str) -> Dict[str, Any]:
     else:
         # Named profile: user dir first, then built-in
         candidates.append(_USER_PROFILES_DIR / f"{name_or_path}.yaml")
+        candidates.append(_LEGACY_USER_PROFILES_DIR / f"{name_or_path}.yaml")
         candidates.append(_BUILTIN_PROFILES_DIR / f"{name_or_path}.yaml")
 
     for candidate in candidates:
@@ -494,7 +498,7 @@ def _year_preamble(years: List[int], per_year: int) -> str:
 
 
 # Default cells per exact_extract call in the hex step; mirrors
-# cng_datasets.raster.cog's CNG_HEX_CHUNK_SIZE default. Generated manifests
+# hexbuild.raster.cog's CNG_HEX_CHUNK_SIZE default. Generated manifests
 # pin it explicitly rather than inherit it, so a pod's peak memory is a
 # function of the manifest alone (issue #195).
 DEFAULT_HEX_CHUNK_SIZE = 100000
@@ -523,7 +527,7 @@ def _resolve_hex_workers(hex_workers: Optional[int], hex_cpu: str) -> int:
     """
     Worker-process count for a hex pod: the request, else the pod's CPU request.
 
-    Left unset in the pod, `cng-datasets raster` sizes its pool from the cgroup
+    Left unset in the pod, `hexbuild raster` sizes its pool from the cgroup
     quota and falls back to the node's core count when that is unreadable — 64
     workers on a 4-CPU pod, and a different number on a differently sized node
     (issue #195). Peak RSS is roughly workers x chunk size x bytes per cell, so
@@ -1110,7 +1114,7 @@ def generate_dataset_workflow(
             Default 200 on k8s, the per-Job guideline. On Armada there is no
             such cap and none is applied by default: the plan decides the chunk
             count, and the hex jobs are written from it after the plan step
-            (``cng-datasets armada-hex``, #373).
+            (``hexbuild armada-hex``, #373).
         lat_column: Latitude column for a CSV point source, passed through to the
             convert step. Without it a CSV source cannot be used here at all
             (issue #188).
@@ -1359,7 +1363,7 @@ def generate_dataset_workflow(
         + rollup_targets(bucket, dataset_name, "hex", rollup),
         s3_dataset=dataset_name, config=config)
 
-    # Generate workflow RBAC (generic for all cng-datasets workflows)
+    # Generate workflow RBAC (generic for all hexbuild workflows)
     _generate_workflow_rbac(namespace, output_path)
 
     # Build generation command for documentation
@@ -1369,7 +1373,7 @@ def generate_dataset_workflow(
     res_flag = (f"--resolution-by-area \"{resolution_by_area}\""
                 if resolution_by_area is not None
                 else f"--h3-resolution {h3_resolution}")
-    gen_command = (f"cng-datasets workflow --dataset {dataset_name} "
+    gen_command = (f"hexbuild workflow --dataset {dataset_name} "
                    f"{source_urls_str} --bucket {bucket} "
                    f"{res_flag} --parent-resolutions \"{parent_res_str}\"")
     if polyfill != "centre":
@@ -1407,7 +1411,7 @@ def generate_dataset_workflow(
                 "priority_class": armada_priority_class,
                 "requeues_preempted": config.armada_requeues_preempted,
             }, indent=2) + "\n")
-            deferred = {"hex": f"cng-datasets armada-hex {output_dir}/{spec_path.name}"}
+            deferred = {"hex": f"hexbuild armada-hex {output_dir}/{spec_path.name}"}
         armada_files = convert_workflow_to_armada(
             k8s_yaml_dir=str(output_path),
             dataset_name=k8s_name,
@@ -1460,7 +1464,7 @@ def generate_dataset_workflow(
         print("  - configmap.yaml (job configs)")
         print("  - workflow.yaml (orchestrator)")
         print("\nTo run:")
-        print("  # RBAC setup, once per namespace and again after upgrading cng-datasets")
+        print("  # RBAC setup, once per namespace and again after upgrading hexbuild")
         print(f"  kubectl apply -f {output_dir}/workflow-rbac.yaml")
         print("")
         print("  # Apply all workflow files (safe to re-run)")
@@ -1497,7 +1501,7 @@ def _count_chunks(chunk_resolution: int, h0_subset: Optional[List[int]]) -> Opti
             f"enumerating a list that size would hang generation itself. Use a "
             f"coarser --chunk-resolution, or narrow the build with --h0-subset."
         )
-    from cng_datasets.raster.cog import enumerate_chunk_cells
+    from hexbuild.raster.cog import enumerate_chunk_cells
     chunk_count = len(enumerate_chunk_cells(chunk_resolution, h0_subset=h0_subset))
     if chunk_count == 0:
         raise ValueError(
@@ -1766,7 +1770,7 @@ def generate_raster_workflow(
     chunk_count = _count_chunks(chunk_resolution, h0_subset)
     # A reducer that contradicts the declared units fails here, before
     # anything is written (#105).
-    from cng_datasets.raster.cog import check_value_units
+    from hexbuild.raster.cog import check_value_units
     check_value_units(hex_resampling, value_units)
     if hex_resampling == "sum" and not value_units:
         print("  ⚠ --hex-resampling sum adds the pixel values, which is right only for an "
@@ -1790,7 +1794,7 @@ def generate_raster_workflow(
     # force GDAL to scan the entire file for every hex pod, causing catastrophic slowdowns
     # (e.g. GHS-POP 10.9 GB stalled 32+ hours per pod vs 25 min after COG conversion).
     if not needs_preprocess:
-        from cng_datasets.raster.cog import is_cog
+        from hexbuild.raster.cog import is_cog
         # One year stands for the series: opening every year's source would
         # make generation slow, and a series is one product in one format.
         if not is_cog(source_urls[0].replace("{year}", str(years[0]) if years else "")):
@@ -1900,7 +1904,7 @@ def generate_raster_workflow(
     # Build generation command for documentation
     parent_res_str = ','.join(map(str, parent_resolutions))
     source_flags = ' '.join(f'--source-url "{u}"' for u in source_urls)
-    gen_command = (f"cng-datasets raster-workflow --dataset {dataset_name} "
+    gen_command = (f"hexbuild raster-workflow --dataset {dataset_name} "
                    f"{source_flags} --bucket {bucket} "
                    f"--h3-resolution {h3_resolution} --parent-resolutions \"{parent_res_str}\"")
     if years:
@@ -2095,7 +2099,7 @@ def _generate_cog_preprocess_job(
 
 {year_preamble}echo "Mosaicking {len(source_urls)} tiles → {output_cog_url}"
 
-cng-datasets raster \\
+hexbuild raster \\
   {flag_block}
 
 echo "✓ Preprocess COG complete: {output_cog_url}"
@@ -2162,7 +2166,7 @@ def _time_units(t, time_agg: str, time_start: Optional[str], time_end: Optional[
     the merge step concatenates units, which is correct only under that rule.
     """
     import numpy as np
-    from cng_datasets.mdim.processor import _date_key
+    from hexbuild.mdim.processor import _date_key
     key = t.year.astype(np.int64) * 10000 + t.month * 100 + t.day
     mask = np.ones(len(key), dtype=bool)
     if time_start:
@@ -2240,7 +2244,7 @@ def generate_mdim_workflow(
 ):
     """Generate the fan-out for a (time, lat, lon) cube (issue #181).
 
-    setup-bucket -> hex (one `cng-datasets mdim` pod per chunk) -> merge (when
+    setup-bucket -> hex (one `hexbuild mdim` pod per chunk) -> merge (when
     chunk_resolution > 0). The same chunk list, output layout, merge step and
     orchestrator as `raster-workflow`, so the two products are interchangeable
     downstream.
@@ -2266,7 +2270,7 @@ def generate_mdim_workflow(
         variables = [variables]
     if not inputs or not variables:
         raise ValueError("at least one input and one variable are required")
-    from cng_datasets.mdim.processor import (
+    from hexbuild.mdim.processor import (
         VALID_PLACEMENTS, VALID_REDUCERS, VALID_TIME_AGG)
     if hex_resampling == "sum":
         raise ValueError("--hex-resampling sum is refused for mdim: placement is not "
@@ -2298,7 +2302,7 @@ def generate_mdim_workflow(
 
     src = None
     if validate_source:
-        from cng_datasets.mdim.reader import CubeSource
+        from hexbuild.mdim.reader import CubeSource
         src = CubeSource(inputs[:1], variables)
         dy, dx = src.pixel_deg
         t = src.time
@@ -2381,7 +2385,7 @@ def generate_mdim_workflow(
         chunk_count = completions
         merge_chunks = completions
 
-    command_str = "set -e\n\n" + preamble + "cng-datasets mdim \\\n  " + " \\\n  ".join(flags)
+    command_str = "set -e\n\n" + preamble + "hexbuild mdim \\\n  " + " \\\n  ".join(flags)
     env = _s3_env_vars(config) + [
         {"name": "GDAL_DATA", "value": "/usr/share/gdal"},
         {"name": "BUCKET", "value": bucket},
@@ -2425,7 +2429,7 @@ def generate_mdim_workflow(
                             [f"s3://{bucket}/{dataset_name}/hex/"],
                             s3_dataset=dataset_name, config=config)
     _generate_workflow_rbac(namespace, output_path)
-    gen_command = (f"cng-datasets mdim-workflow --dataset {dataset_name} "
+    gen_command = (f"hexbuild mdim-workflow --dataset {dataset_name} "
                    + " ".join(f"--input {shlex.quote(i)}" for i in inputs) + " "
                    + " ".join(f"--variable {shlex.quote(v)}" for v in variables)
                    + f" --bucket {bucket} --h3-resolution {h3_resolution} --fan-out {fan_out}")
@@ -2506,7 +2510,7 @@ def _generate_raster_merge_job(
 
 for YEAR in {' '.join(str(y) for y in years)}; do
   echo "Merging year=$YEAR"
-  cng-datasets merge-chunks \\
+  hexbuild merge-chunks \\
     --chunks-dir s3://{bucket}/{s3_dataset}/{hex_dir}-chunks/year=$YEAR \\
     --output-dir s3://{bucket}/{s3_dataset}/{hex_dir}/year=$YEAR{(expect_flag + usage_flag).replace(chr(10) + "  ", chr(10) + "    ")}
 done
@@ -2514,7 +2518,7 @@ done
     else:
         command_str = f"""set -e
 
-cng-datasets merge-chunks \\
+hexbuild merge-chunks \\
   --chunks-dir s3://{bucket}/{s3_dataset}/{hex_dir}-chunks \\
   --output-dir s3://{bucket}/{s3_dataset}/{hex_dir}{expect_flag}{usage_flag}
 """
@@ -2726,7 +2730,7 @@ def _generate_raster_hex_job(
         completions, h0_preamble, selector, out_url = _hex_fanout(
             bucket, s3_dataset, chunk_resolution, chunk_count, h0_subset,
             hex_dir=hex_dir)
-    cng_cmd = f"cng-datasets raster --input \"{source_url}\" --output-parquet {out_url} {selector} --resolution {h3_resolution} --parent-resolutions {parent_res_str} --value-column {value_column} --hex-resampling {hex_resampling}"
+    cng_cmd = f"hexbuild raster --input \"{source_url}\" --output-parquet {out_url} {selector} --resolution {h3_resolution} --parent-resolutions {parent_res_str} --value-column {value_column} --hex-resampling {hex_resampling}"
     nodata_cli = _nodata_cli_value(nodata_value)
     if nodata_cli is not None:
         cng_cmd += f' --nodata "{nodata_cli}"'
@@ -2979,7 +2983,7 @@ def _generate_setup_bucket_job(manager, dataset_name, bucket, output_path, git_r
             ],
             "command": ["bash", "-c", f"""set -e
 echo "Setting up bucket with public access and CORS..."
-cng-datasets storage setup-bucket \\
+hexbuild storage setup-bucket \\
   --bucket "${{BUCKET}}" \\
   --remote {config.rclone_remote} \\
   --verify
@@ -3058,7 +3062,7 @@ def _generate_convert_job(manager, dataset_name, source_urls, bucket, output_pat
         if csv_sample_size is not None else ""
     )
     convert_cmd = f"""set -e
-cng-convert-to-parquet \\
+hexbuild-convert-to-parquet \\
   {sources_str} \\
   s3://{bucket}/{s3_dataset}.parquet \\
   --row-group-size {row_group_size}{layer_flag}{simplify_flag}{trim_flag}{latlon_flags}{expect_flag}{order_flag}{sample_flag}
@@ -3167,7 +3171,7 @@ def _pmtiles_feature_check_sh(mode: Optional[str], no_drop: bool, pmtiles: str,
     enforce = f" --enforce-zoom {top_zoom}" if mode == "enforce" else ""
     area = f" --min-area-m2 {float(min_area_m2)!r}" if min_area_m2 is not None else ""
     return (f"# Count the tiles' features against the GeoParquet before publishing (#416).\n"
-            f"cng-datasets pmtiles-features {pmtiles} --parquet {parquet_url} "
+            f"hexbuild pmtiles-features {pmtiles} --parquet {parquet_url} "
             f"{zooms}{enforce}{area}\n")
 
 
@@ -3182,7 +3186,7 @@ _TIPPECANOE_SETUP_SH = """# TIPPECANOE_MAX_THREADS must be a power of 2; Kuberne
 # Must be `export`ed: tippecanoe is a child process and reads this from the
 # environment, not the shell. A plain assignment is invisible to it, so it
 # falls back to the raw (non-power-of-2) CPU count and crashes (issue #77).
-export TIPPECANOE_MAX_THREADS=$(python3 -c "from cng_datasets.raster.cog import _cgroup_cpu_count as c; n=min(c() or 4, 128); print(1<<(n.bit_length()-1))")
+export TIPPECANOE_MAX_THREADS=$(python3 -c "from hexbuild.raster.cog import _cgroup_cpu_count as c; n=min(c() or 4, 128); print(1<<(n.bit_length()-1))")
 
 # Raise the soft open-file limit before tippecanoe (issue #154). It opens many
 # temp files (per-thread x per-tile shards); on high-core nodes os.cpu_count()
@@ -3401,7 +3405,7 @@ def _generate_pmtiles_chunked_jobs(manager, dataset_name, bucket, output_path, c
 PART=part-$(printf %05d $JOB_COMPLETION_INDEX)
 # Leave no stale marker from an earlier attempt of this index.
 rclone deletefile {parts_dir}/$PART.empty 2>/dev/null || true
-cng-datasets pmtiles-chunk --input {input_url} --output /tmp/$PART.parquet \\
+hexbuild pmtiles-chunk --input {input_url} --output /tmp/$PART.parquet \\
   --chunks {chunks} --index $JOB_COMPLETION_INDEX
 if [ ! -f /tmp/$PART.parquet ]; then
   # More chunks than rows: record that this index ran and had nothing to tile.
@@ -3428,7 +3432,7 @@ rclone copyto /tmp/$PART.pmtiles {parts_dir}/$PART.pmtiles
     overview_script = f"""set -eo pipefail
 # The whole dataset, simplified to half a pixel at z{split_zoom - 1}, so the
 # overview's input and tippecanoe's temporary files stay small (#83).
-cng-datasets pmtiles-chunk --input {input_url} --output /tmp/overview.parquet --simplify {tolerance!r}
+hexbuild pmtiles-chunk --input {input_url} --output /tmp/overview.parquet --simplify {tolerance!r}
 {_TIPPECANOE_SETUP_SH}ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq{select} /vsistdout/ /tmp/overview.parquet \\
   | tippecanoe -o /tmp/overview.pmtiles {tippecanoe_flags} -Z {low_zoom} -z {split_zoom - 1}
 rclone copyto /tmp/overview.pmtiles {parts_dir}/overview.pmtiles
@@ -3467,7 +3471,7 @@ done
 # -pk keeps a merged tile over 500 KB. Without it tile-join drops the tile,
 # features and all, and still exits 0 (#83).
 tile-join -pk --force -o /tmp/$DATASET.pmtiles {overview_input}$PARTS
-{size_note}cng-datasets pmtiles-check /tmp/$DATASET.pmtiles
+{size_note}hexbuild pmtiles-check /tmp/$DATASET.pmtiles
 {feature_check_sh}
 rclone copy /tmp/$DATASET.pmtiles {config.rclone_remote}:{bucket}/{s3_parent_dir}
 rclone purge {parts_dir}
@@ -3506,7 +3510,7 @@ def _generate_plan_job(manager, dataset_name, bucket, output_path, plan_url,
                 else f"--resolution {h3_resolution}")
     plan_cmd = (
         "set -e\n"
-        f"cng-datasets vector-plan --input s3://{bucket}/{s3_dataset}.parquet "
+        f"hexbuild vector-plan --input s3://{bucket}/{s3_dataset}.parquet "
         f"--output {plan_url} {res_flag} "
         f"--cells-per-chunk {cells_per_chunk:.0f} --max-chunks {max_chunks}"
     )
@@ -3578,7 +3582,7 @@ def _generate_hex_job(manager, dataset_name, bucket, output_path, git_repo, chun
     # Build command with optional id-column parameter
     cmd_parts = [
         "set -e",
-        f"cng-datasets vector --input s3://{bucket}/{s3_dataset}.parquet --output s3://{bucket}/{s3_dataset}/chunks --chunk-id ${{JOB_COMPLETION_INDEX}} --chunk-size {chunk_size} --intermediate-chunk-size {intermediate_chunk_size} {res_flag} --parent-resolutions {parent_res_str}"
+        f"hexbuild vector --input s3://{bucket}/{s3_dataset}.parquet --output s3://{bucket}/{s3_dataset}/chunks --chunk-id ${{JOB_COMPLETION_INDEX}} --chunk-size {chunk_size} --intermediate-chunk-size {intermediate_chunk_size} {res_flag} --parent-resolutions {parent_res_str}"
     ]
     if id_column:
         cmd_parts[-1] += f" --id-column {id_column}"
@@ -3680,7 +3684,7 @@ def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_re
                 {"name": "rclone-config", "mountPath": "/root/.config/rclone", "readOnly": True}
             ],
             "command": ["bash", "-c", f"""set -e
-cng-datasets repartition --chunks-dir s3://{bucket}/{s3_dataset}/chunks --output-dir s3://{bucket}/{s3_dataset}/hex --source-parquet s3://{bucket}/{s3_dataset}.parquet --cleanup --memory-limit {_duckdb_memory_limit(repartition_memory)}{usage_flags}
+hexbuild repartition --chunks-dir s3://{bucket}/{s3_dataset}/chunks --output-dir s3://{bucket}/{s3_dataset}/hex --source-parquet s3://{bucket}/{s3_dataset}.parquet --cleanup --memory-limit {_duckdb_memory_limit(repartition_memory)}{usage_flags}
 """],
             "resources": {
                 "requests": {"cpu": "4", "memory": repartition_memory, "ephemeral-storage": repartition_storage},
@@ -3753,7 +3757,7 @@ def _generate_checksums_job(manager, dataset_name, bucket, output_path, targets:
             "imagePullPolicy": "Always",
             "env": _s3_env_vars(config),
             "command": ["bash", "-c", f"""set -e
-cng-datasets checksums {target_args} --output {shlex.quote(checksums_url(bucket, s3_dataset))} --workers 8
+hexbuild checksums {target_args} --output {shlex.quote(checksums_url(bucket, s3_dataset))} --workers 8
 """],
             "resources": {
                 "requests": {"cpu": "4", "memory": "2Gi"},
@@ -3786,11 +3790,11 @@ ROLLUP_COMPLETIONS = 122
 
 
 def _rollup_command(bucket: str, s3_dataset: str, hex_name: str, rollup: dict) -> str:
-    """The `cng-datasets rollup` command one rollup pod runs (#391)."""
+    """The `hexbuild rollup` command one rollup pod runs (#391)."""
     res = rollup.get("resolutions") or []
     if not res:
         raise ValueError("a rollup step needs at least one resolution")
-    args = ["cng-datasets", "rollup", "--dataset-url", f"s3://{bucket}/{s3_dataset}",
+    args = ["hexbuild", "rollup", "--dataset-url", f"s3://{bucket}/{s3_dataset}",
             "--hex-name", hex_name, "--resolution", ",".join(str(int(r)) for r in res)]
     for flag, key in (("--group-column", "group_column"), ("--where", "where"),
                       ("--value-column", "value_column")):
@@ -3858,7 +3862,7 @@ def _generate_render_job(manager, dataset_name, bucket, output_path, cogs: List[
             "imagePullPolicy": "Always",
             "env": _s3_env_vars(config),
             "command": ["bash", "-c", f"""set -e
-cng-datasets cog-render {cog_args} --output {shlex.quote(render_url(bucket, s3_dataset))}
+hexbuild cog-render {cog_args} --output {shlex.quote(render_url(bucket, s3_dataset))}
 """],
             "resources": {
                 "requests": {"cpu": "2", "memory": "4Gi"},
@@ -3886,7 +3890,7 @@ cng-datasets cog-render {cog_args} --output {shlex.quote(render_url(bucket, s3_d
 
 
 def _generate_workflow_rbac(namespace, output_path):
-    """Generate generic workflow RBAC configuration for cng-datasets package."""
+    """Generate generic workflow RBAC configuration for hexbuild package."""
     import yaml
 
     rbac = {
@@ -3967,7 +3971,7 @@ def _generate_configmap(dataset_name, namespace, output_path, gen_command):
         f.write(f"#     --from-file={dataset_name}-hex.yaml \\\n")
         f.write(f"#     --from-file={dataset_name}-repartition.yaml\n")
         f.write("#\n")
-        f.write("# To update: regenerate workflow with cng-datasets and re-apply with kubectl apply -f configmap.yaml\n")
+        f.write("# To update: regenerate workflow with hexbuild and re-apply with kubectl apply -f configmap.yaml\n")
         yaml.dump(configmap, f, default_flow_style=False)
 
 

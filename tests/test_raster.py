@@ -45,7 +45,7 @@ def _cutline_wkt_available():
     """warp-centroid clips each warp with WarpOptions(cutlineWKT=...)."""
     if not GDAL_AVAILABLE:
         return False
-    from cng_datasets.raster.cog import gdal_supports_cutline_wkt
+    from hexbuild.raster.cog import gdal_supports_cutline_wkt
     return gdal_supports_cutline_wkt()
 
 
@@ -239,7 +239,7 @@ class TestRasterProcessor:
     @pytest.mark.timeout(30)
     def test_raster_processor_init_no_epsg_srs(self, esri102003_raster):
         """RasterProcessor.__init__ must not crash on a raster with no EPSG authority code (#131)."""
-        from cng_datasets.raster.cog import RasterProcessor
+        from hexbuild.raster.cog import RasterProcessor
         # Should not raise RuntimeError from AutoIdentifyEPSG
         proc = RasterProcessor(esri102003_raster, local_cache_dir=None)
         assert proc.input_path is not None
@@ -254,7 +254,7 @@ class TestRasterProcessor:
         are used only to clip/skip h0 regions, so they must be a safe superset of
         the true extent: near-full longitude and latitude within [-90, 90].
         """
-        from cng_datasets.raster.cog import RasterProcessor
+        from hexbuild.raster.cog import RasterProcessor
         proc = RasterProcessor(global_mollweide_raster, local_cache_dir=None)
         xmin, ymin, xmax, ymax = proc._src_bounds_4326
         assert all(math.isfinite(v) for v in (xmin, ymin, xmax, ymax))
@@ -266,7 +266,7 @@ class TestRasterProcessor:
     @pytest.mark.timeout(30)
     def test_detect_nodata_value(self, small_raster):
         """Test NoData value detection from raster metadata."""
-        from cng_datasets.raster import detect_nodata_value
+        from hexbuild.raster import detect_nodata_value
         
         nodata = detect_nodata_value(small_raster, verbose=False)
         
@@ -275,7 +275,7 @@ class TestRasterProcessor:
     @pytest.mark.timeout(30)
     def test_detect_nodata_value_none(self, high_res_raster):
         """Test NoData detection when no NoData value is set."""
-        from cng_datasets.raster import detect_nodata_value
+        from hexbuild.raster import detect_nodata_value
         
         nodata = detect_nodata_value(high_res_raster, verbose=False)
         
@@ -284,7 +284,7 @@ class TestRasterProcessor:
     @pytest.mark.timeout(30)
     def test_detect_optimal_h3_resolution_coarse(self, small_raster):
         """Test H3 resolution detection for coarse resolution raster."""
-        from cng_datasets.raster import detect_optimal_h3_resolution
+        from hexbuild.raster import detect_optimal_h3_resolution
         
         h3_res = detect_optimal_h3_resolution(small_raster)
         
@@ -296,7 +296,7 @@ class TestRasterProcessor:
     @pytest.mark.timeout(30)
     def test_detect_optimal_h3_resolution_fine(self, high_res_raster):
         """Test H3 resolution detection for fine resolution raster."""
-        from cng_datasets.raster import detect_optimal_h3_resolution
+        from hexbuild.raster import detect_optimal_h3_resolution
         
         h3_res = detect_optimal_h3_resolution(high_res_raster)
         
@@ -308,7 +308,7 @@ class TestRasterProcessor:
     @pytest.mark.timeout(60)
     def test_create_cog(self, small_raster, temp_dir):
         """Test COG creation from a small raster."""
-        from cng_datasets.raster import create_cog
+        from hexbuild.raster import create_cog
         
         output_cog = os.path.join(temp_dir, 'test_cog.tif')
         
@@ -344,7 +344,7 @@ class TestRasterProcessor:
         pixel (potentially billions of HTTP range requests), making processing
         infeasibly slow.
         """
-        from cng_datasets.raster import create_cog
+        from hexbuild.raster import create_cog
 
         output_cog = os.path.join(temp_dir, 'test_cog_overviews.tif')
         create_cog(
@@ -365,7 +365,7 @@ class TestRasterProcessor:
     @pytest.mark.timeout(60)
     def test_raster_processor_init(self, small_raster):
         """Test RasterProcessor initialization."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
 
         processor = RasterProcessor(
             input_path=small_raster,
@@ -382,7 +382,7 @@ class TestRasterProcessor:
     @pytest.mark.timeout(60)
     def test_raster_processor_hex_resampling_mode(self, small_raster):
         """Categorical datasets should be able to opt into mode resampling (issue #80)."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
 
         processor = RasterProcessor(
             input_path=small_raster,
@@ -396,7 +396,7 @@ class TestRasterProcessor:
     def test_raster_processor_hex_resampling_max_min(self, small_raster, reducer):
         """Peak/extremum rasters (e.g. species richness) need max/min reducers
         (issue #95). sum double-counts and mean averages away the hotspot."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
 
         processor = RasterProcessor(
             input_path=small_raster,
@@ -408,7 +408,7 @@ class TestRasterProcessor:
     @pytest.mark.timeout(60)
     def test_raster_processor_auto_detect(self, small_raster):
         """Test RasterProcessor with auto-detected resolution."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         
         processor = RasterProcessor(
             input_path=small_raster,
@@ -469,7 +469,7 @@ class TestRasterToH3Conversion:
     @pytest.mark.timeout(120)
     def test_process_h0_region_basic(self, tiny_raster, temp_dir):
         """Test processing a single h0 region to parquet."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         import geopandas as gpd
         from shapely.geometry import box
         
@@ -564,7 +564,7 @@ class TestH3EdgeLengths:
     @pytest.mark.timeout(10)
     def test_resolution_detection_logic(self):
         """Test that resolution detection uses correct edge length comparisons."""
-        from cng_datasets.raster.cog import detect_optimal_h3_resolution
+        from hexbuild.raster.cog import detect_optimal_h3_resolution
 
         # We can't easily test without creating rasters, but we can verify
         # the function exists and has the right signature
@@ -585,7 +585,7 @@ class TestCatalogJoinResolutionWarning:
 
     @pytest.mark.timeout(5)
     def test_no_warning_when_h8_is_present(self):
-        from cng_datasets.raster import h3_resolution_join_warning
+        from hexbuild.raster import h3_resolution_join_warning
 
         # h8 as the target itself, whatever the parents
         assert h3_resolution_join_warning(8, user_specified=False, parent_resolutions=[0]) is None
@@ -602,7 +602,7 @@ class TestCatalogJoinResolutionWarning:
         The raster default is --parent-resolutions 0, so an h10 build emits h10
         and h0 and nothing to join the catalog on (issue #182).
         """
-        from cng_datasets.raster import h3_resolution_join_warning
+        from hexbuild.raster import h3_resolution_join_warning
 
         msg = h3_resolution_join_warning(10, user_specified=True, parent_resolutions=[0])
 
@@ -615,13 +615,13 @@ class TestCatalogJoinResolutionWarning:
     @pytest.mark.timeout(5)
     def test_unknown_parents_skips_the_parent_check(self):
         """A caller that does not know its parents must not be warned falsely."""
-        from cng_datasets.raster import h3_resolution_join_warning
+        from hexbuild.raster import h3_resolution_join_warning
 
         assert h3_resolution_join_warning(10, user_specified=True) is None
 
     @pytest.mark.timeout(5)
     def test_auto_detected_coarse_resolution_warns_with_remedy(self):
-        from cng_datasets.raster import h3_resolution_join_warning
+        from hexbuild.raster import h3_resolution_join_warning
 
         msg = h3_resolution_join_warning(6, user_specified=False)
 
@@ -635,7 +635,7 @@ class TestCatalogJoinResolutionWarning:
 
     @pytest.mark.timeout(5)
     def test_explicit_coarse_resolution_is_acknowledged_not_second_guessed(self):
-        from cng_datasets.raster import h3_resolution_join_warning
+        from hexbuild.raster import h3_resolution_join_warning
 
         msg = h3_resolution_join_warning(6, user_specified=True)
 
@@ -647,7 +647,7 @@ class TestCatalogJoinResolutionWarning:
 
     @pytest.mark.timeout(5)
     def test_join_resolution_is_h8(self):
-        from cng_datasets.raster import CATALOG_JOIN_RESOLUTION
+        from hexbuild.raster import CATALOG_JOIN_RESOLUTION
 
         assert CATALOG_JOIN_RESOLUTION == 8
 
@@ -695,7 +695,7 @@ class TestCOGOptimization:
     @pytest.mark.timeout(60)
     def test_cog_compression_options(self, test_raster, temp_dir):
         """Test different COG compression methods."""
-        from cng_datasets.raster import create_cog
+        from hexbuild.raster import create_cog
         
         for compression in ['deflate', 'lzw']:
             output_cog = os.path.join(temp_dir, f'test_{compression}.tif')
@@ -720,7 +720,7 @@ class TestCOGOptimization:
     @pytest.mark.timeout(60)
     def test_cog_blocksize(self, test_raster, temp_dir):
         """Test COG with different block sizes."""
-        from cng_datasets.raster import create_cog
+        from hexbuild.raster import create_cog
         
         output_cog = os.path.join(temp_dir, 'test_blocksize.tif')
         
@@ -744,8 +744,8 @@ class TestCOGOptimization:
         """All-nodata tiles are left out of the COG, and read back as nodata,
         so the hex step's coverage prune can skip them (#251)."""
         from osgeo import osr
-        from cng_datasets.raster import create_cog
-        from cng_datasets.raster.cog import _DataCoverage
+        from hexbuild.raster import create_cog
+        from hexbuild.raster.cog import _DataCoverage
 
         n, nodata = 1024, -9999.0
         src = os.path.join(temp_dir, "patchy.tif")
@@ -814,7 +814,7 @@ class TestFloatNanNodata:
 
     @pytest.mark.timeout(60)
     def test_undeclared_nan_becomes_nodata(self, tmp_path):
-        from cng_datasets.raster import create_cog
+        from hexbuild.raster import create_cog
         out = create_cog(input_path=self._src(tmp_path), output_path=os.path.join(str(tmp_path), "c.tif"),
                          blocksize=256, resampling="bilinear")
         nodata, base, ov = self._read(out)
@@ -825,7 +825,7 @@ class TestFloatNanNodata:
 
     @pytest.mark.timeout(60)
     def test_mosaic_cog_declares_nan_too(self, tmp_path):
-        from cng_datasets.raster.cog import create_mosaic_cog
+        from hexbuild.raster.cog import create_mosaic_cog
         out = os.path.join(str(tmp_path), "m.tif")
         create_mosaic_cog(source_urls=[self._src(tmp_path)], output_path=out,
                           target_resolution=0.001)
@@ -835,14 +835,14 @@ class TestFloatNanNodata:
 
     @pytest.mark.timeout(60)
     def test_a_given_or_declared_nodata_is_kept(self, tmp_path):
-        from cng_datasets.raster import create_cog
+        from hexbuild.raster import create_cog
         out = create_cog(input_path=self._src(tmp_path, nodata=-9999),
                          output_path=os.path.join(str(tmp_path), "d.tif"), blocksize=256)
         assert self._read(out)[0] == -9999
 
     @pytest.mark.timeout(60)
     def test_an_integer_source_gets_no_nodata(self, tmp_path):
-        from cng_datasets.raster import create_cog
+        from hexbuild.raster import create_cog
         out = create_cog(input_path=self._src(tmp_path, dtype=gdal.GDT_Byte),
                          output_path=os.path.join(str(tmp_path), "i.tif"), blocksize=256)
         assert self._read(out)[0] is None
@@ -850,8 +850,8 @@ class TestFloatNanNodata:
     @pytest.mark.timeout(60)
     def test_coverage_prune_accepts_nan_nodata(self, tmp_path):
         """Unwritten tiles of a NaN-nodata COG read as NaN, which is the nodata."""
-        from cng_datasets.raster import create_cog
-        from cng_datasets.raster.cog import _DataCoverage
+        from hexbuild.raster import create_cog
+        from hexbuild.raster.cog import _DataCoverage
         out = create_cog(input_path=self._src(tmp_path), output_path=os.path.join(str(tmp_path), "p.tif"),
                          blocksize=256)
         cov, reason = _DataCoverage.open(out, [float("nan")])
@@ -866,7 +866,7 @@ class TestIntegration:
         """Test complete workflow: raster → COG → H3 parquet."""
         import tempfile
         import shutil
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         
         temp_dir = tempfile.mkdtemp()
         
@@ -949,7 +949,7 @@ class TestH3MassConservation:
         """
         import rasterio
         import duckdb
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
 
         # Source truth: sum of all valid pixels in the raster.
         with rasterio.open(ghs_pop_clip) as src:
@@ -1025,7 +1025,7 @@ class TestH3MassConservation:
     @requires_gdal
     def test_hex_resampling_rejects_gdal_values(self, ghs_pop_clip, temp_dir):
         """Old GDAL-Warp resampling values must error with a clear message."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
 
         with pytest.raises(ValueError, match="hex_resampling must be one of"):
             RasterProcessor(
@@ -1066,7 +1066,7 @@ class TestChildrenCellSelection:
     @requires_gdal
     @pytest.mark.timeout(120)
     def test_native_cells_are_exact_children_of_h0(self, tiny_raster):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
 
         # 577375545977733119 is an antimeridian h0 (stored polygon spans
         # -175.6..+177.8 planar) and a non-pentagon at res 0; its polyfill
@@ -1143,7 +1143,7 @@ class TestOverlapSkipAntimeridian:
     @requires_gdal
     @pytest.mark.timeout(60)
     def test_antimeridian_h0_skipped_when_raster_far_from_seam(self, temp_dir, monkeypatch):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         # Decoy raster at lng -1..1 (nowhere near +/-180), same latitude band.
         raster = self._raster(temp_dir, "decoy.tif", -1.0, -50.0, 1.0, -20.0)
         proc = RasterProcessor(
@@ -1159,7 +1159,7 @@ class TestOverlapSkipAntimeridian:
     @requires_gdal
     @pytest.mark.timeout(60)
     def test_antimeridian_h0_processed_when_raster_on_seam(self, temp_dir, monkeypatch):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         # Raster sitting on the +180 side of the seam, within the h0 lat band:
         # the fix must NOT skip this one (no false negatives / data loss).
         raster = self._raster(temp_dir, "seam.tif", 178.5, -40.0, 180.0, -30.0)
@@ -1201,7 +1201,7 @@ class TestSeamIntegration:
     @requires_gdal
     @pytest.mark.timeout(180)
     def test_antimeridian_h0_has_no_outlier_cells(self, ones_raster, temp_dir):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         import geopandas as gpd
         from shapely.geometry import box
         import duckdb
@@ -1295,7 +1295,7 @@ class TestSeamFrame:
         return [g for g in geoms if g.bounds[2] - g.bounds[0] > 180]
 
     def test_a_seam_cell_is_one_narrow_polygon_of_the_same_area(self):
-        from cng_datasets.raster.cog import _place_in_frame, _split_antimeridian
+        from hexbuild.raster.cog import _place_in_frame, _split_antimeridian
         seam = self._seam_wkts()
         assert seam, "fixture error: no straddling cells"
         for geom in seam:
@@ -1307,14 +1307,14 @@ class TestSeamFrame:
     def test_a_cell_is_moved_into_the_frame_of_the_source(self):
         """On a -170..190 source, a cell at -175 is read at 185."""
         from shapely.geometry import box
-        from cng_datasets.raster.cog import _place_in_frame
+        from hexbuild.raster.cog import _place_in_frame
         placed = _place_in_frame(box(-176, 10, -174, 12), ref_lon=10.0)
         assert placed.bounds[0] == pytest.approx(184) and placed.bounds[2] == pytest.approx(186)
         unmoved = _place_in_frame(box(20, 10, 22, 12), ref_lon=10.0)
         assert unmoved.bounds[0] == pytest.approx(20)
 
     def test_the_wrapped_source_repeats_the_source_past_both_edges(self, temp_dir):
-        from cng_datasets.raster.cog import _wrap_padded_vrt
+        from hexbuild.raster.cog import _wrap_padded_vrt
         data = self._by_true_longitude()
         src = self._global(temp_dir, "src.tif", -180.0, data)
         vrt = gdal.Open(_wrap_padded_vrt(src, 5.0, os.path.join(temp_dir, "w")))
@@ -1337,7 +1337,7 @@ class TestSeamFrame:
         """
         import geopandas as gpd
         from shapely.geometry import box
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
 
         data = self._by_true_longitude()
         sources = {
@@ -1375,8 +1375,8 @@ class TestSeamFrame:
     @pytest.mark.timeout(120)
     def test_a_straddling_chunk_reads_a_window_not_the_whole_source(self, temp_dir):
         from shapely import wkt as shapely_wkt
-        from cng_datasets.raster import RasterProcessor
-        from cng_datasets.raster.cog import _H3_PROTRUSION_MARGIN, _WINDOW_NO_OVERLAP
+        from hexbuild.raster import RasterProcessor
+        from hexbuild.raster.cog import _H3_PROTRUSION_MARGIN, _WINDOW_NO_OVERLAP
 
         src = self._global(temp_dir, "src.tif", -180.0, self._by_true_longitude())
         proc = RasterProcessor(
@@ -1413,8 +1413,8 @@ class TestSeamFrame:
     def test_a_chunk_away_from_the_edge_reads_the_source_itself(self, temp_dir):
         """Issue #313: the wrapped read is for windows that cross the edge only."""
         from shapely import wkt as shapely_wkt
-        from cng_datasets.raster import RasterProcessor
-        from cng_datasets.raster.cog import _H3_PROTRUSION_MARGIN
+        from hexbuild.raster import RasterProcessor
+        from hexbuild.raster.cog import _H3_PROTRUSION_MARGIN
 
         src = self._global(temp_dir, "src.tif", -180.0, self._by_true_longitude())
         proc = RasterProcessor(
@@ -1446,7 +1446,7 @@ class TestSeamFrame:
         """The #313 comparison: the global source and a crop around the h0 agree."""
         import geopandas as gpd
         from shapely import wkt as shapely_wkt
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
 
         data = self._by_true_longitude()
         sources = {"global": self._global(temp_dir, "global.tif", -180.0, data)}
@@ -1490,7 +1490,7 @@ class TestAntimeridianSplit:
     _split_antimeridian must cut such a polygon at +/-180 into small parts."""
 
     def test_splits_wrapping_seam_cell(self):
-        from cng_datasets.raster.cog import _split_antimeridian
+        from hexbuild.raster.cog import _split_antimeridian
         from shapely import wkt as shapely_wkt
 
         # Real boundary of h9 619238790872170495 (lat -6.89, lng ~ +/-180).
@@ -1512,7 +1512,7 @@ class TestAntimeridianSplit:
         assert fixed.area < 1e-3, f"split area {fixed.area} too large"
 
     def test_leaves_normal_cell_unchanged(self):
-        from cng_datasets.raster.cog import _split_antimeridian
+        from hexbuild.raster.cog import _split_antimeridian
         from shapely import wkt as shapely_wkt
 
         normal = ("POLYGON ((10.0 6.0, 10.001 6.0, 10.0015 6.001, "
@@ -1531,7 +1531,7 @@ class TestAntimeridianSplit:
         Fixture is the real boundary of h9 617048546304851967
         (h3_latlng_to_cell(89.999, 0.0, 9)), the pole cell that triggers it.
         """
-        from cng_datasets.raster.cog import _split_antimeridian
+        from hexbuild.raster.cog import _split_antimeridian
         from shapely import wkt as shapely_wkt
 
         polar = ("POLYGON ((11.400728 89.998110, 86.369271 89.999144, "
@@ -1568,7 +1568,7 @@ class TestProjDbSelection:
         return path
 
     def test_picks_highest_version_regardless_of_order(self, tmp_path):
-        from cng_datasets.raster.cog import _select_proj_db
+        from hexbuild.raster.cog import _select_proj_db
         good = self._make_proj_db(str(tmp_path / "gdal" / "proj.db"), 7)
         stale = self._make_proj_db(str(tmp_path / "ubuntu" / "proj.db"), 6)
         # `find` order is arbitrary — the stale db must never win.
@@ -1576,14 +1576,14 @@ class TestProjDbSelection:
         assert _select_proj_db([good, stale]) == good
 
     def test_returns_none_when_best_below_minimum(self, tmp_path):
-        from cng_datasets.raster.cog import _select_proj_db
+        from hexbuild.raster.cog import _select_proj_db
         stale = self._make_proj_db(str(tmp_path / "ubuntu" / "proj.db"), 6)
         # No qualifying db -> return None so the caller leaves GDAL's own
         # configuration untouched rather than clobbering it with a stale db.
         assert _select_proj_db([stale]) is None
 
     def test_ignores_unreadable_candidates(self, tmp_path):
-        from cng_datasets.raster.cog import _select_proj_db
+        from hexbuild.raster.cog import _select_proj_db
         bad = tmp_path / "broken" / "proj.db"
         os.makedirs(bad.parent, exist_ok=True)
         bad.write_text("not a sqlite database")
@@ -1597,7 +1597,7 @@ class TestProjDbSelection:
         — issue #91). Trusting that pre-set value would reintroduce the flaky
         version-mismatch race, so Python's selection must override it."""
         import subprocess
-        from cng_datasets.raster import cog
+        from hexbuild.raster import cog
         good_dir = tmp_path / "gdal"
         self._make_proj_db(str(good_dir / "proj.db"), 9)
 
@@ -1615,7 +1615,7 @@ class TestProjDbSelection:
         """The scan is guarded so it runs at most once per process — repeated
         entrypoint calls (RasterProcessor, create_mosaic_cog) don't re-`find`."""
         import subprocess
-        from cng_datasets.raster import cog
+        from hexbuild.raster import cog
         monkeypatch.setattr(cog, "_proj_configured", False)
         calls = []
         monkeypatch.setattr(subprocess, "run",
@@ -1666,7 +1666,7 @@ class TestWarpCentroidMethod:
     def test_warp_centroid_accepts_gdal_resampler_exact_rejects(self, sf_raster, temp_dir):
         """warp-centroid takes GDAL resamplers (e.g. 'bilinear'); exact-extract
         rejects them — the validation is method-aware."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         proc = RasterProcessor(
             input_path=sf_raster, output_parquet_path=os.path.join(temp_dir, "o"),
             h3_resolution=7, method="warp-centroid", hex_resampling="bilinear",
@@ -1681,7 +1681,7 @@ class TestWarpCentroidMethod:
 
     @requires_gdal
     def test_invalid_method_rejected(self, sf_raster, temp_dir):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         with pytest.raises(ValueError, match="method must be one of"):
             RasterProcessor(
                 input_path=sf_raster, output_parquet_path=os.path.join(temp_dir, "o"),
@@ -1693,7 +1693,7 @@ class TestWarpCentroidMethod:
     def test_warp_centroid_produces_output(self, sf_raster, temp_dir):
         """End-to-end: the warp-centroid path runs and writes a per-pixel
         parquet with the value + native + parent h-columns."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         out_dir = os.path.join(temp_dir, "hex")
         proc = RasterProcessor(
             input_path=sf_raster, output_parquet_path=out_dir,
@@ -1714,7 +1714,7 @@ class TestWarpCentroidMethod:
         'nearest'), so the friendly aliases must be canonicalized before the
         warp — otherwise `--method warp-centroid` with no explicit
         --hex-resampling crashes with 'Unknown resampling method'."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         out_dir = os.path.join(temp_dir, "hex")
         proc = RasterProcessor(
             input_path=sf_raster, output_parquet_path=out_dir,
@@ -1763,7 +1763,7 @@ class TestHexResamplingMaxMin:
         return path
 
     def _run(self, striped_raster, temp_dir, reducer):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         import geopandas as gpd
         from shapely.geometry import box
 
@@ -1826,7 +1826,7 @@ class TestParseNodataValues:
 
     @pytest.mark.timeout(5)
     def test_parse_accepts_none_number_list_and_string(self):
-        from cng_datasets.raster.cog import _parse_nodata_values
+        from hexbuild.raster.cog import _parse_nodata_values
         assert _parse_nodata_values(None) == []
         assert _parse_nodata_values("") == []
         assert _parse_nodata_values(32767) == [32767.0]
@@ -1837,7 +1837,7 @@ class TestParseNodataValues:
 
     @pytest.mark.timeout(5)
     def test_fmt_gdal_drops_trailing_zero_for_integers(self):
-        from cng_datasets.raster.cog import _fmt_gdal
+        from hexbuild.raster.cog import _fmt_gdal
         assert _fmt_gdal(-9999.0) == "-9999"
         assert _fmt_gdal(32767) == "32767"
         assert _fmt_gdal(1.5) == "1.5"
@@ -1889,7 +1889,7 @@ class TestMultiValueNodata:
 
     @pytest.mark.timeout(30)
     def test_processor_stores_nodata_value_list(self, categorical_raster):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         proc = RasterProcessor(
             input_path=categorical_raster,
             h3_resolution=6,
@@ -1902,7 +1902,7 @@ class TestMultiValueNodata:
     @pytest.mark.timeout(60)
     def test_create_cog_collapses_all_fill_codes(self, categorical_raster, temp_dir):
         """All declared fill codes collapse to one nodata in the COG (issue #108)."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         out = os.path.join(temp_dir, "categorical-cog.tif")
         proc = RasterProcessor(
             input_path=categorical_raster,
@@ -1954,7 +1954,7 @@ class TestMultiValueNodata:
     def _run_hex(self, raster, temp_dir, nodata_value, hex_resampling="mode"):
         import geopandas as gpd
         from shapely.geometry import box
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
 
         h0_gdf = gpd.GeoDataFrame(
             {"i": [0], "h0": [577199624117288959], "geometry": [box(-123, 36, -121, 39)]},
@@ -2063,13 +2063,13 @@ class TestFractionsWorker:
     Exercises the explode helper and the exact_extract chunk worker directly,
     isolating the long-explode logic from the gdal.Translate nodata-clearing
     path in _hex_aggregate_h0. The aggregation logic itself needs only
-    numpy/pandas/rasterio/exactextract, but cng_datasets.raster.cog imports
+    numpy/pandas/rasterio/exactextract, but hexbuild.raster.cog imports
     osgeo at module load, so these are gated on GDAL like the rest.
     """
 
     def test_explode_fractions_flattens_parallel_arrays(self):
         import pandas as pd
-        from cng_datasets.raster.cog import _explode_fractions
+        from hexbuild.raster.cog import _explode_fractions
 
         df = pd.DataFrame({
             "_h3_str": ["a", "b", "c"],
@@ -2086,7 +2086,7 @@ class TestFractionsWorker:
 
     def test_explode_fractions_all_empty(self):
         import pandas as pd
-        from cng_datasets.raster.cog import _explode_fractions
+        from hexbuild.raster.cog import _explode_fractions
 
         df = pd.DataFrame({
             "_h3_str": ["a"],
@@ -2118,7 +2118,7 @@ class TestFractionsWorker:
 
     def test_chunk_worker_fractions_returns_long_rows(self, tmp_path):
         from shapely.geometry import box
-        from cng_datasets.raster.cog import _exact_extract_cells
+        from hexbuild.raster.cog import _exact_extract_cells
 
         raster = self._categorical_raster(str(tmp_path))
         # A "cell" fully inside the raster footprint: fractions sum to 1.0.
@@ -2130,7 +2130,7 @@ class TestFractionsWorker:
 
     def test_chunk_worker_fractions_excludes_band_nodata(self, tmp_path):
         from shapely.geometry import box
-        from cng_datasets.raster.cog import _exact_extract_cells
+        from hexbuild.raster.cog import _exact_extract_cells
 
         # Band nodata declared: the worker (no nodata-clearing VRT) leaves it to
         # exactextract, which excludes it — nodata-keeping is _hex_aggregate_h0's
@@ -2171,7 +2171,7 @@ class TestBoundariesDerivedInWorkers:
     @pytest.mark.timeout(120)
     def test_parent_gets_ids_only(self, tiny_raster):
         """8 bytes per cell, not a frame carrying a WKT string each."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
 
         proc = RasterProcessor(input_path=tiny_raster, h3_resolution=3)
         # Unpruned, so the count below is the h0's full child set: what this
@@ -2195,8 +2195,8 @@ class TestBoundariesDerivedInWorkers:
     @pytest.mark.timeout(120)
     def test_worker_derives_the_same_boundaries(self, tiny_raster):
         """The moved work must produce byte-identical WKT."""
-        from cng_datasets.raster import RasterProcessor
-        from cng_datasets.raster.cog import _boundary_wkt_for
+        from hexbuild.raster import RasterProcessor
+        from hexbuild.raster.cog import _boundary_wkt_for
 
         proc = RasterProcessor(input_path=tiny_raster, h3_resolution=3)
         cells = proc._native_cells_for_h0(self.H0)[:50]
@@ -2218,8 +2218,8 @@ class TestBoundariesDerivedInWorkers:
         back in the caller's order — the output rows keep chunk order, so a
         reordering here would silently permute the result.
         """
-        from cng_datasets.raster import RasterProcessor
-        from cng_datasets.raster.cog import _boundary_wkt_for
+        from hexbuild.raster import RasterProcessor
+        from hexbuild.raster.cog import _boundary_wkt_for
 
         proc = RasterProcessor(input_path=tiny_raster, h3_resolution=3)
         cells = proc._native_cells_for_h0(self.H0)[:20]
@@ -2235,8 +2235,8 @@ class TestBoundariesDerivedInWorkers:
     @pytest.mark.timeout(120)
     def test_duplicate_ids_are_all_returned(self, tiny_raster):
         """The id->WKT map must not collapse repeats into fewer rows."""
-        from cng_datasets.raster import RasterProcessor
-        from cng_datasets.raster.cog import _boundary_wkt_for
+        from hexbuild.raster import RasterProcessor
+        from hexbuild.raster.cog import _boundary_wkt_for
 
         proc = RasterProcessor(input_path=tiny_raster, h3_resolution=3)
         cell = int(proc._native_cells_for_h0(self.H0)[0])
@@ -2262,7 +2262,7 @@ class TestWarpCentroidGdalGuard:
     def test_detection_matches_the_installed_bindings(self):
         import inspect
         from osgeo import gdal
-        from cng_datasets.raster.cog import gdal_supports_cutline_wkt
+        from hexbuild.raster.cog import gdal_supports_cutline_wkt
 
         expected = "cutlineWKT" in inspect.signature(gdal.WarpOptions).parameters
         assert gdal_supports_cutline_wkt() is expected
@@ -2273,8 +2273,8 @@ class TestWarpCentroidGdalGuard:
         The source is an s3:// URL that would be downloaded first, so a guard
         that fired later would cost a multi-GB localize before failing.
         """
-        import cng_datasets.raster.cog as cog
-        from cng_datasets.raster import RasterProcessor
+        import hexbuild.raster.cog as cog
+        from hexbuild.raster import RasterProcessor
 
         monkeypatch.setattr(cog, "gdal_supports_cutline_wkt", lambda: False)
         monkeypatch.setattr(cog, "_localize_input",
@@ -2293,8 +2293,8 @@ class TestWarpCentroidGdalGuard:
     @requires_gdal
     def test_exact_extract_is_unaffected(self, monkeypatch, tmp_path):
         """The guard must not block the default method on the same GDAL."""
-        import cng_datasets.raster.cog as cog
-        from cng_datasets.raster import RasterProcessor
+        import hexbuild.raster.cog as cog
+        from hexbuild.raster import RasterProcessor
         from osgeo import gdal, osr
 
         path = str(tmp_path / "tiny.tif")
@@ -2368,7 +2368,7 @@ class TestSubH0Chunking:
         return path
 
     def _processor(self, raster, temp_dir, out_name, **kwargs):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         out = os.path.join(temp_dir, out_name)
         os.makedirs(out, exist_ok=True)
         return RasterProcessor(
@@ -2449,7 +2449,7 @@ class TestSubH0Chunking:
     @pytest.mark.timeout(300)
     def test_merge_restores_the_published_layout(self, raster, temp_dir):
         """part-*.parquet in, one data_0.parquet out, same rows."""
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
 
         base_proc, base_out = self._processor(raster, temp_dir, "mbase")
         base_proc.process_chunk(0)
@@ -2501,7 +2501,7 @@ class TestSubH0Chunking:
         """A multi-year build (#172) stages chunks under hex-chunks/year=<year>/;
         the merged file must not carry a year column of its own, which would
         clash with the year partition above it on read."""
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
 
         sub_proc, chunks_dir = self._processor(raster, temp_dir, "year=2000", chunk_resolution=2)
         for i in range(len(sub_proc.chunk_cells())):
@@ -2530,7 +2530,7 @@ class TestSubH0Chunking:
         var is also set by hand during recovery, so the consumer normalises it
         rather than trusting whoever wrote it.
         """
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
 
         sub_proc, chunks_dir = self._processor(raster, temp_dir, "envchunks", chunk_resolution=2)
         for i in range(len(sub_proc.chunk_cells())):
@@ -2651,7 +2651,7 @@ class TestWindowedCogReads:
         return path
 
     def _processor(self, raster, temp_dir, name, **kwargs):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         out = os.path.join(temp_dir, name)
         os.makedirs(out, exist_ok=True)
         return RasterProcessor(
@@ -2696,7 +2696,7 @@ class TestWindowedCogReads:
         full_bytes = os.path.getsize(raster)
 
         from shapely import wkt as shapely_wkt
-        from cng_datasets.raster.cog import _H3_PROTRUSION_MARGIN, _WINDOW_NO_OVERLAP
+        from hexbuild.raster.cog import _H3_PROTRUSION_MARGIN, _WINDOW_NO_OVERLAP
 
         sizes = []
         for chunk_cell, _, _ in proc.chunk_cells():
@@ -2730,7 +2730,7 @@ class TestWindowedCogReads:
         None that signals "could not window" would send that chunk off to read
         the entire source to discover it is empty.
         """
-        from cng_datasets.raster.cog import _WINDOW_NO_OVERLAP
+        from hexbuild.raster.cog import _WINDOW_NO_OVERLAP
         proc, _ = self._processor(
             raster, temp_dir, "miss", chunk_resolution=2, window_reads="always")
         # A cell on the far side of the planet from the fixture raster.
@@ -2845,7 +2845,7 @@ class TestH3ProtrusionMargin:
 
     @pytest.mark.timeout(300)
     def test_margin_covers_measured_protrusion(self):
-        from cng_datasets.raster.cog import _H3_PROTRUSION_MARGIN
+        from hexbuild.raster.cog import _H3_PROTRUSION_MARGIN
         con = duckdb.connect()
         con.execute("INSTALL h3 FROM community; LOAD h3; INSTALL spatial; LOAD spatial;")
         worst = max(
@@ -2918,7 +2918,7 @@ class TestChunkCompleteness:
     def _chunks(self, raster, temp_dir, name="chunks"):
         import geopandas as gpd
         from shapely.geometry import box
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         grid = os.path.join(temp_dir, "h0.parquet")
         gpd.GeoDataFrame({"i": [0], "h0": [self.H0_CELL],
                           "geometry": [box(-124, 36, -122, 38)]},
@@ -2954,7 +2954,7 @@ class TestChunkCompleteness:
     @pytest.mark.timeout(300)
     def test_merge_refuses_an_incomplete_fan_out(self, raster, temp_dir):
         """A chunk that never ran must stop the merge, not be merged around."""
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
         proc, out = self._chunks(raster, temp_dir)
         n = len(proc.chunk_cells())
         for i in range(n - 1):          # the last chunk "fails": never runs
@@ -2973,7 +2973,7 @@ class TestChunkCompleteness:
 
     @pytest.mark.timeout(300)
     def test_merge_proceeds_when_every_chunk_ran(self, raster, temp_dir):
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
         proc, out = self._chunks(raster, temp_dir)
         n = len(proc.chunk_cells())
         for i in range(n):
@@ -2986,7 +2986,7 @@ class TestChunkCompleteness:
     @pytest.mark.timeout(300)
     def test_check_is_opt_in(self, raster, temp_dir):
         """Without --expect-chunks the merge behaves as before."""
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
         proc, out = self._chunks(raster, temp_dir)
         for i in range(len(proc.chunk_cells()) - 1):
             proc.process_chunk(i)
@@ -2997,7 +2997,7 @@ class TestChunkCompleteness:
     @pytest.mark.timeout(120)
     def test_expect_chunks_without_markers_says_why(self, raster, temp_dir):
         """Chunks written before markers existed must fail legibly, not obscurely."""
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
         proc, out = self._chunks(raster, temp_dir)
         for i in range(len(proc.chunk_cells())):
             proc.process_chunk(i)
@@ -3027,7 +3027,7 @@ class TestChunkCompleteness:
     def test_merge_of_an_all_empty_fan_out_succeeds_and_writes_nothing(
             self, empty_raster, temp_dir):
         """Every chunk ran and none held data: an empty result, not a failure (#299)."""
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
         proc, out = self._chunks(empty_raster, temp_dir)
         n = len(proc.chunk_cells())
         for i in range(n):
@@ -3044,7 +3044,7 @@ class TestChunkCompleteness:
     def test_empty_merge_still_fails_without_proof_every_chunk_ran(
             self, empty_raster, temp_dir):
         """Without --expect-chunks no parts could mean chunks never ran."""
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
         proc, out = self._chunks(empty_raster, temp_dir)
         for i in range(len(proc.chunk_cells())):
             proc.process_chunk(i)
@@ -3057,7 +3057,7 @@ class TestChunkCompleteness:
     def test_merge_still_fails_when_a_chunk_claimed_data_but_left_no_part(
             self, raster, temp_dir):
         """A marker saying wrote_data with no part beside it is a lost write."""
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
         proc, out = self._chunks(raster, temp_dir)
         n = len(proc.chunk_cells())
         for i in range(n):
@@ -3107,7 +3107,7 @@ class TestGapfill:
     def _run_chunks(self, raster, temp_dir, skip=()):
         import geopandas as gpd
         from shapely.geometry import box
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         grid = os.path.join(temp_dir, "h0.parquet")
         gpd.GeoDataFrame({"i": [0], "h0": [self.H0_CELL],
                           "geometry": [box(-124, 36, -122, 38)]},
@@ -3139,7 +3139,7 @@ class TestGapfill:
                         "containers": [{
                             "name": "hex-task", "image": "img",
                             "command": ["bash", "-c",
-                                        "cng-datasets raster --chunk-index ${JOB_COMPLETION_INDEX}"],
+                                        "hexbuild raster --chunk-index ${JOB_COMPLETION_INDEX}"],
                         }],
                     }},
                 },
@@ -3154,13 +3154,13 @@ class TestGapfill:
         On a few-thousand-unit fan-out that is the entire problem, so the
         missing set is reported explicitly.
         """
-        from cng_datasets.raster.merge import find_missing_chunks
+        from hexbuild.raster.merge import find_missing_chunks
         out, n = self._run_chunks(raster, temp_dir, skip={3, 11})
         assert find_missing_chunks(out, n) == [3, 11]
 
     @pytest.mark.timeout(300)
     def test_gapfill_job_set_reruns_exactly_the_missing_indices(self, raster, temp_dir):
-        from cng_datasets.raster.merge import generate_gapfill
+        from hexbuild.raster.merge import generate_gapfill
         out, n = self._run_chunks(raster, temp_dir, skip={3, 11})
         manifest = self._hex_manifest(temp_dir, n)
         dest = os.path.join(temp_dir, "gapfill.yaml")
@@ -3173,13 +3173,13 @@ class TestGapfill:
         assert len(spec["jobs"]) == 2, "one job per missing chunk, and no others"
         cmds = [j["podSpec"]["containers"][0]["command"][-1] for j in spec["jobs"]]
         assert sorted(cmds) == sorted([
-            "cng-datasets raster --chunk-index 3",
-            "cng-datasets raster --chunk-index 11",
+            "hexbuild raster --chunk-index 3",
+            "hexbuild raster --chunk-index 11",
         ]), "the completion index must be substituted, not left as a placeholder"
 
     @pytest.mark.timeout(300)
     def test_gapfill_writes_nothing_when_complete(self, raster, temp_dir):
-        from cng_datasets.raster.merge import generate_gapfill
+        from hexbuild.raster.merge import generate_gapfill
         out, n = self._run_chunks(raster, temp_dir)
         dest = os.path.join(temp_dir, "gapfill.yaml")
         assert generate_gapfill(out, n, self._hex_manifest(temp_dir, n), dest) == []
@@ -3193,7 +3193,7 @@ class TestGapfill:
         The index only means something relative to the enumeration that produced
         it, so a manifest whose completions disagree cannot be used.
         """
-        from cng_datasets.raster.merge import generate_gapfill
+        from hexbuild.raster.merge import generate_gapfill
         out, n = self._run_chunks(raster, temp_dir, skip={3})
         wrong = self._hex_manifest(temp_dir, n + 5)
         with pytest.raises(RuntimeError, match="different generations"):
@@ -3202,7 +3202,7 @@ class TestGapfill:
     @pytest.mark.timeout(300)
     def test_markers_outside_the_expected_range_are_refused(self, raster, temp_dir):
         """Two fan-outs writing into one prefix must not be merged together."""
-        from cng_datasets.raster.merge import find_missing_chunks
+        from hexbuild.raster.merge import find_missing_chunks
         out, n = self._run_chunks(raster, temp_dir)
         with pytest.raises(RuntimeError, match="outside the expected range"):
             find_missing_chunks(out, n - 3)
@@ -3262,7 +3262,7 @@ class TestMultiBandSelection:
         return path
 
     def _processor(self, raster, temp_dir, out_name, **kwargs):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         out = os.path.join(temp_dir, out_name)
         os.makedirs(out, exist_ok=True)
         return RasterProcessor(
@@ -3348,7 +3348,7 @@ class TestMultiBandSelection:
         Selection is a VRT view, and a view that dropped nodata would turn fill
         pixels into data — a quieter version of the bug being fixed.
         """
-        from cng_datasets.raster.cog import band_subset_vrt
+        from hexbuild.raster.cog import band_subset_vrt
 
         path = os.path.join(temp_dir, "pernodata.tif")
         ds = gdal.GetDriverByName("GTiff").Create(path, 10, 10, 3, gdal.GDT_Int16)
@@ -3371,7 +3371,7 @@ class TestMultiBandSelection:
         The ambiguity is in hexing, not in COG creation: a multi-band COG is a
         well-defined thing to want, so only the parquet path refuses one.
         """
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
 
         raster = self._raster(temp_dir)
         cog = os.path.join(temp_dir, "all-bands.tif")
@@ -3383,7 +3383,7 @@ class TestMultiBandSelection:
     @pytest.mark.timeout(120)
     def test_band_selection_reaches_the_cog_too(self, temp_dir):
         """`--band` is no longer mosaic-only: one selection, every output."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
 
         raster = self._raster(temp_dir)
         cog = os.path.join(temp_dir, "band2.tif")
@@ -3482,7 +3482,7 @@ class TestH0PositionsAreNotBaseCells:
     @pytest.mark.timeout(30)
     def test_base_cells_resolve_to_the_measured_positions(self, grid, con):
         """The issue's table, read in the direction a user needs it."""
-        from cng_datasets.raster.cog import h0_positions_for_base_cells
+        from hexbuild.raster.cog import h0_positions_for_base_cells
 
         assert h0_positions_for_base_cells(
             [9, 19, 20, 21, 34, 36], grid, con=con
@@ -3490,14 +3490,14 @@ class TestH0PositionsAreNotBaseCells:
 
     @pytest.mark.timeout(30)
     def test_a_single_base_cell_resolves_to_its_own_position(self, grid, con):
-        from cng_datasets.raster.cog import h0_positions_for_base_cells
+        from hexbuild.raster.cog import h0_positions_for_base_cells
 
         for position, _, base_cell in self.CONUS:
             assert h0_positions_for_base_cells([base_cell], grid, con=con) == [position]
 
     @pytest.mark.timeout(30)
     def test_a_base_cell_outside_the_range_is_refused(self, grid, con):
-        from cng_datasets.raster.cog import h0_positions_for_base_cells
+        from hexbuild.raster.cog import h0_positions_for_base_cells
 
         with pytest.raises(ValueError, match="0-121"):
             h0_positions_for_base_cells([122], grid, con=con)
@@ -3505,7 +3505,7 @@ class TestH0PositionsAreNotBaseCells:
     @pytest.mark.timeout(30)
     def test_a_base_cell_missing_from_the_grid_is_named(self, grid, con):
         """Silently returning a short list would be the same class of bug."""
-        from cng_datasets.raster.cog import h0_positions_for_base_cells
+        from hexbuild.raster.cog import h0_positions_for_base_cells
 
         with pytest.raises(ValueError, match=r"\[7\]"):
             h0_positions_for_base_cells([9, 7], grid, con=con)
@@ -3517,7 +3517,7 @@ class TestH0PositionsAreNotBaseCells:
 
         Without this the only evidence is the extent of the finished product.
         """
-        from cng_datasets.raster.cog import describe_h0
+        from hexbuild.raster.cog import describe_h0
 
         cell = con.execute(
             "SELECT h3_string_to_h3('8029fffffffffff')::UBIGINT"
@@ -3529,7 +3529,7 @@ class TestH0PositionsAreNotBaseCells:
     @pytest.mark.timeout(30)
     def test_describe_h0_degrades_rather_than_failing_a_build(self):
         """Logging must never be the thing that kills a multi-hour job."""
-        from cng_datasets.raster.cog import describe_h0
+        from hexbuild.raster.cog import describe_h0
 
         assert describe_h0(577199624117288959, duckdb.connect()) == "577199624117288959"
 
@@ -3592,7 +3592,7 @@ class TestEnumerationPrune:
         return path
 
     def _processor(self, temp_dir, bbox, name="r.tif", **kwargs):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         return RasterProcessor(
             input_path=self._raster(temp_dir, bbox, name),
             output_parquet_path=os.path.join(temp_dir, "out_" + name),
@@ -3741,7 +3741,7 @@ class TestEnumerationPrune:
         enough that its box excludes 86 deg of longitude it actually covers,
         33 deg of that beyond the margin.
         """
-        from cng_datasets.raster.cog import _cell_footprint
+        from hexbuild.raster.cog import _cell_footprint
         h0, cell = 580753245698260991, 594239030690840575
         with tempfile.TemporaryDirectory() as d:
             proc = self._processor(d, self.CASES[3][2], "wrap.tif")
@@ -3842,7 +3842,7 @@ class TestCoveragePrune:
 
     def _run(self, temp_dir, path, h0, res, tag, monkeypatch, coverage, **kw):
         """(cells enumerated, {h3: v} written) for one h0."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         monkeypatch.setenv("CNG_HEX_PRUNE_COVERAGE", "1" if coverage else "0")
         proc = RasterProcessor(
             input_path=path,
@@ -3903,7 +3903,7 @@ class TestCoveragePrune:
     @pytest.mark.timeout(120)
     def test_off_when_an_unwritten_tile_would_read_as_data(self, temp_dir):
         """With no band nodata an unwritten tile reads as 0, a valid value here."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         data = np.zeros((64, 64)); data[40:56, 8:24] = 5.0
         path = self._sparse(temp_dir, "z.tif", [-125.0, 1 / 16, 0, 39.0, 0, -1 / 16],
                             data, nodata=None)
@@ -3917,7 +3917,7 @@ class TestCoveragePrune:
     @requires_gdal
     @pytest.mark.timeout(120)
     def test_on_when_zero_is_among_the_nodata_values(self, temp_dir):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         data = np.zeros((64, 64)); data[40:56, 8:24] = 5.0
         path = self._sparse(temp_dir, "z0.tif", [-125.0, 1 / 16, 0, 39.0, 0, -1 / 16],
                             data, nodata=None)
@@ -4008,7 +4008,7 @@ class TestFillCollapseWithoutARaster:
     def test_integer_sources_collapse_exactly_through_a_lut(
             self, temp_dir, name, dtype, fills, bands):
         """Every fill code moves, and nothing else does."""
-        from cng_datasets.raster.cog import _fill_collapse_vrt
+        from hexbuild.raster.cog import _fill_collapse_vrt
         src, arrays = self._raster(temp_dir, f"{name}.tif".replace(" ", "_"),
                                    dtype, fills, bands)
         vrt = _fill_collapse_vrt(src, fills, fills[0],
@@ -4022,7 +4022,7 @@ class TestFillCollapseWithoutARaster:
     @pytest.mark.timeout(120)
     def test_the_lut_writes_no_pixels(self, temp_dir):
         """The whole point: kilobytes, not the grid."""
-        from cng_datasets.raster.cog import _fill_collapse_vrt
+        from hexbuild.raster.cog import _fill_collapse_vrt
         src, _ = self._raster(temp_dir, "big.tif", gdal.GDT_Int16, self.FILLS,
                               px=512)
         vrt = _fill_collapse_vrt(src, self.FILLS, self.FILLS[0],
@@ -4045,7 +4045,7 @@ class TestFillCollapseWithoutARaster:
     def test_sources_that_cannot_use_a_lut_are_refused(
             self, temp_dir, why, dtype, fills, primary):
         """Refused, not approximated: a quietly wrong value is the worse outcome."""
-        from cng_datasets.raster.cog import _fill_collapse_vrt
+        from hexbuild.raster.cog import _fill_collapse_vrt
         src, _ = self._raster(temp_dir, "x.tif", dtype, [abs(f) % 100 for f in fills])
         assert _fill_collapse_vrt(src, fills, primary,
                                   os.path.join(temp_dir, "x.vrt")) is None, why
@@ -4053,7 +4053,7 @@ class TestFillCollapseWithoutARaster:
     @pytest.mark.timeout(300)
     def test_a_float_source_still_collapses_exactly(self, temp_dir):
         """The fallback has to stay correct, compressed or not."""
-        from cng_datasets.raster.cog import _collapse_fill_values
+        from hexbuild.raster.cog import _collapse_fill_values
         fills = [-9999.0, 32767.0]
         src, arrays = self._raster(temp_dir, "f.tif", gdal.GDT_Float32, fills)
         out = os.path.join(temp_dir, "f_collapsed.tif")
@@ -4080,7 +4080,7 @@ class TestFillCollapseWithoutARaster:
         translate -- so hardcoding the float predictor would take down exactly
         those runs.
         """
-        from cng_datasets.raster.cog import _compression_predictor
+        from hexbuild.raster.cog import _compression_predictor
         src, _ = self._raster(temp_dir, f"p{dtype}.tif", dtype, [0.0, 1.0])
         assert _compression_predictor(src) == expected
 
@@ -4092,8 +4092,8 @@ class TestFillCollapseWithoutARaster:
         Runs the real aggregation twice over the same multi-fill source, once
         through the lookup table and once through a materialised collapse.
         """
-        from cng_datasets.raster import RasterProcessor
-        import cng_datasets.raster.cog as cog
+        from hexbuild.raster import RasterProcessor
+        import hexbuild.raster.cog as cog
 
         src, _ = self._raster(temp_dir, "agg.tif", gdal.GDT_Int16, self.FILLS,
                               px=128)
@@ -4145,7 +4145,7 @@ class TestHexWorkerDefault:
     @pytest.fixture(autouse=True)
     def _unwarn(self, monkeypatch):
         """The warning fires once per process; each test wants its own."""
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "_CPU_QUOTA_WARNED", False)
 
     def _cgroup(self, monkeypatch, files):
@@ -4165,13 +4165,13 @@ class TestHexWorkerDefault:
 
     @pytest.mark.timeout(30)
     def test_cgroup_v2_quota_is_used(self, monkeypatch):
-        from cng_datasets.raster.cog import _default_hex_workers
+        from hexbuild.raster.cog import _default_hex_workers
         self._cgroup(monkeypatch, {self.CPU_MAX: "800000 100000"})
         assert _default_hex_workers() == 8
 
     @pytest.mark.timeout(30)
     def test_cgroup_v1_quota_is_used_when_v2_says_max(self, monkeypatch):
-        from cng_datasets.raster.cog import _default_hex_workers
+        from hexbuild.raster.cog import _default_hex_workers
         self._cgroup(monkeypatch, {
             self.CPU_MAX: "max 100000",
             self.V1_QUOTA: "400000", self.V1_PERIOD: "100000",
@@ -4186,7 +4186,7 @@ class TestHexWorkerDefault:
         whose /sys/fs/cgroup is the host root. The host's core count is not the
         pod's limit, and using it oversubscribed a shared node 32x.
         """
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         self._cgroup(monkeypatch, {
             self.CPU_MAX: "max 100000", self.V1_QUOTA: None, self.V1_PERIOD: None,
         })
@@ -4202,7 +4202,7 @@ class TestHexWorkerDefault:
     @pytest.mark.timeout(30)
     def test_the_fallback_never_exceeds_the_machine(self, monkeypatch):
         """On a 2-core box, 8 workers would just be 8 ways to wait."""
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         self._cgroup(monkeypatch, {
             self.CPU_MAX: "max 100000", self.V1_QUOTA: None, self.V1_PERIOD: None,
         })
@@ -4212,7 +4212,7 @@ class TestHexWorkerDefault:
     @pytest.mark.timeout(30)
     def test_the_warning_fires_once(self, monkeypatch, capsys):
         """One line per pod, not one per chunk."""
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         self._cgroup(monkeypatch, {
             self.CPU_MAX: "max 100000", self.V1_QUOTA: None, self.V1_PERIOD: None,
         })
@@ -4284,7 +4284,7 @@ class TestSerialRunHonoursH0Subset:
         return path
 
     def _processor(self, raster, temp_dir, grid, **kwargs):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         return RasterProcessor(
             input_path=raster,
             output_parquet_path=os.path.join(temp_dir, "out"),
@@ -4360,7 +4360,7 @@ class TestChunkPartsAccumulation:
         return path
 
     def _processor(self, raster, temp_dir, name="out"):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         return RasterProcessor(
             input_path=raster, output_parquet_path=os.path.join(temp_dir, name),
             h3_resolution=6, parent_resolutions=[0], value_column="v",
@@ -4385,7 +4385,7 @@ class TestChunkPartsAccumulation:
         files than the run produced would write a valid parquet of the wrong
         size — the #208 failure, in a place with nothing to notice it.
         """
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         proc = self._processor(raster, temp_dir, "mismatch")
         h0 = proc.con.execute(
             "SELECT h3_latlng_to_cell(37.4, -122.2, 0)").fetchone()[0]
@@ -4417,7 +4417,7 @@ class TestPeakMemoryReporting:
         step that used 1.5, which is worse than reporting nothing.
         """
         import builtins, io
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         real_open = builtins.open
         files = {"/sys/fs/cgroup/memory.max": "max",
                  "/sys/fs/cgroup/memory.peak": str(78 * 2 ** 30),
@@ -4437,7 +4437,7 @@ class TestPeakMemoryReporting:
     @pytest.mark.timeout(30)
     def test_a_bounded_cgroup_is_used(self, monkeypatch):
         import builtins, io
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         real_open = builtins.open
         files = {"/sys/fs/cgroup/memory.max": str(16 * 2 ** 30),
                  "/sys/fs/cgroup/memory.peak": str(9 * 2 ** 30)}
@@ -4454,7 +4454,7 @@ class TestPeakMemoryReporting:
 
     @pytest.mark.timeout(30)
     def test_the_line_names_both_numbers(self, capsys):
-        from cng_datasets.raster.cog import _report_memory_model
+        from hexbuild.raster.cog import _report_memory_model
         _report_memory_model(5_358_303, 2)
         out = capsys.readouterr().out
         assert "5,358,303 cells" in out
@@ -4538,7 +4538,7 @@ class TestPartitionIntegrity:
         #    releases and both are installed unpinned (#102). `h0` is exempt by
         #    convention: it is the hive partition key, so DuckDB takes its type
         #    from the directory string and always reads it back signed.
-        from cng_datasets.hex_checks import assert_h3_columns_unsigned
+        from hexbuild.hex_checks import assert_h3_columns_unsigned
         assert_h3_columns_unsigned(lambda sql: con.execute(sql).fetchall(), path)
 
         # 2. No duplicate cells. The partition is assembled from many workers'
@@ -4590,7 +4590,7 @@ class TestPartitionIntegrity:
         # 6. It records what built it. Without this, "which datasets came from
         #    a version with that bug" is answerable only by correlating S3
         #    timestamps against git history, for every dataset, by hand.
-        from cng_datasets import __version__
+        from hexbuild import __version__
         stamp = dict(con.execute(
             f"SELECT key, value FROM parquet_kv_metadata('{path}')"
         ).fetchall())
@@ -4602,7 +4602,7 @@ class TestPartitionIntegrity:
         return rows
 
     def _run(self, raster, temp_dir, name, **kwargs):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         parents = kwargs.pop("parent_resolutions", [5, 0])
         proc = RasterProcessor(
             input_path=raster, output_parquet_path=os.path.join(temp_dir, name),
@@ -4654,7 +4654,7 @@ class TestPartitionIntegrity:
     def test_soundness_does_not_depend_on_the_enumeration_prune(
             self, raster, temp_dir):
         """The prune changes which cells are visited, never what is written."""
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         outputs = {}
         for prune in (True, False):
             proc = RasterProcessor(
@@ -4713,7 +4713,7 @@ class TestExactextractWritesToDisk:
         return path
 
     def _rows(self, raster, temp_dir, name, reducer, monkeypatch, gdal_writer):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         monkeypatch.setenv("CNG_HEX_GDAL_WRITER", "1" if gdal_writer else "0")
         proc = RasterProcessor(
             input_path=raster, output_parquet_path=os.path.join(temp_dir, name),
@@ -4734,7 +4734,7 @@ class TestExactextractWritesToDisk:
     @pytest.mark.timeout(60)
     def test_the_column_lookup_handles_both_naming_conventions(self):
         """`band_1_mean` on older exactextract, bare `mean` since 0.3."""
-        from cng_datasets.raster.cog import _exactextract_column
+        from hexbuild.raster.cog import _exactextract_column
         assert _exactextract_column(["_h3_str", "mean"], "mean") == "mean"
         assert _exactextract_column(
             ["_h3_str", "band_1_mean"], "mean") == "band_1_mean"
@@ -4752,7 +4752,7 @@ class TestExactextractWritesToDisk:
         between that and a published partition of NaN values. Pinned as a test
         because the first fix for it used `x = x` and changed nothing at all.
         """
-        from cng_datasets.raster.cog import _IS_A_VALUE
+        from hexbuild.raster.cog import _IS_A_VALUE
         con = duckdb.connect()
         assert con.execute("SELECT 'nan'::DOUBLE = 'nan'::DOUBLE").fetchone()[0] is True
 
@@ -4772,7 +4772,7 @@ class TestExactextractWritesToDisk:
     @requires_gdal
     @pytest.mark.timeout(60)
     def test_the_override_forces_the_pandas_writer(self, monkeypatch):
-        from cng_datasets.raster.cog import ogr_supports_parquet
+        from hexbuild.raster.cog import ogr_supports_parquet
         monkeypatch.setenv("CNG_HEX_GDAL_WRITER", "0")
         assert ogr_supports_parquet() is False
 
@@ -4810,7 +4810,7 @@ class TestExactextractWritesToDisk:
         arrives as VARCHAR — while the pandas route has always published
         DOUBLE for every single-value reducer.
         """
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         monkeypatch.delenv("CNG_HEX_GDAL_WRITER", raising=False)
         proc = RasterProcessor(
             input_path=raster,
@@ -4836,7 +4836,7 @@ class TestExactextractWritesToDisk:
         A cell boundary is far larger than the statistic it describes, and at
         100k cells a chunk that would be the dominant term in the parts.
         """
-        from cng_datasets.raster.cog import _exact_extract_to_parquet
+        from hexbuild.raster.cog import _exact_extract_to_parquet
         monkeypatch.setenv("CNG_HEX_GDAL_WRITER", "1")
         con = duckdb.connect()
         con.execute("INSTALL h3 FROM community; LOAD h3;")
@@ -4909,7 +4909,7 @@ class TestChunkVecBuiltInDuckDB:
         """The construction this replaces, kept here as the reference."""
         import geopandas as gpd
         from shapely import wkt as shapely_wkt
-        from cng_datasets.raster.cog import _boundary_wkt_for, _split_antimeridian
+        from hexbuild.raster.cog import _boundary_wkt_for, _split_antimeridian
         cells = _boundary_wkt_for(ids)
         return gpd.GeoDataFrame(
             {
@@ -4935,7 +4935,7 @@ class TestChunkVecBuiltInDuckDB:
         `not array` raises for anything longer than one element, so any guard
         on the way in has to use len().
         """
-        from cng_datasets.raster.cog import _chunk_vec_sources
+        from hexbuild.raster.cog import _chunk_vec_sources
         ids = np.array([r[0] for r in con.execute(
             "SELECT UNNEST(h3_cell_to_children("
             "h3_latlng_to_cell(37.7, -122.4, 5), 7))").fetchall()],
@@ -4946,7 +4946,7 @@ class TestChunkVecBuiltInDuckDB:
 
     @pytest.mark.timeout(300)
     def test_a_plain_chunk_becomes_one_file(self, temp_dir, con):
-        from cng_datasets.raster.cog import _chunk_vec_sources
+        from hexbuild.raster.cog import _chunk_vec_sources
         ids = [r[0] for r in con.execute(
             "SELECT UNNEST(h3_cell_to_children("
             "h3_latlng_to_cell(37.7, -122.4, 4), 7))").fetchall()]
@@ -4971,7 +4971,7 @@ class TestChunkVecBuiltInDuckDB:
         The seam cells must not reach the bulk file, where they would be
         written as their unsplit ~360-degree ribbon.
         """
-        from cng_datasets.raster.cog import _chunk_vec_sources
+        from hexbuild.raster.cog import _chunk_vec_sources
         # An antimeridian h0; some of its res-3 children wrap +/-180.
         ids = [r[0] for r in con.execute(
             "SELECT UNNEST(h3_cell_to_children(577375545977733119, 3))").fetchall()]
@@ -5011,7 +5011,7 @@ class TestChunkVecBuiltInDuckDB:
         This does not need the Parquet driver, so it runs everywhere — unlike
         the writer equivalence, which only runs in the runtime image.
         """
-        from cng_datasets.raster.cog import _chunk_vec_sources
+        from hexbuild.raster.cog import _chunk_vec_sources
         raster = self._raster(temp_dir, bbox, f"{name}.tif")
         parent = con.execute(
             f"SELECT h3_latlng_to_cell({lat}, {lon}, {res - 3})").fetchone()[0]
@@ -5050,8 +5050,8 @@ class TestBuildProvenance:
 
     @pytest.mark.timeout(30)
     def test_the_stamp_names_the_version(self):
-        from cng_datasets import __version__
-        from cng_datasets.provenance import build_metadata
+        from hexbuild import __version__
+        from hexbuild.provenance import build_metadata
         meta = build_metadata()
         assert meta["cng_datasets_version"] == __version__
         assert meta["built_at"].endswith("Z")
@@ -5061,7 +5061,7 @@ class TestBuildProvenance:
 
     @pytest.mark.timeout(30)
     def test_the_image_is_recorded_when_known(self, monkeypatch):
-        from cng_datasets.provenance import build_metadata
+        from hexbuild.provenance import build_metadata
         assert "image" not in build_metadata()
         monkeypatch.setenv("CNG_IMAGE", "ghcr.io/schmidtdse/hexbuild:0.8.0")
         assert build_metadata()["image"] == "ghcr.io/schmidtdse/hexbuild:0.8.0"
@@ -5069,7 +5069,7 @@ class TestBuildProvenance:
     @pytest.mark.timeout(30)
     def test_the_sql_fragment_survives_a_quote(self, monkeypatch):
         """A value with an apostrophe must not end the SQL string early."""
-        from cng_datasets.provenance import kv_metadata_sql
+        from hexbuild.provenance import kv_metadata_sql
         monkeypatch.setenv("CNG_IMAGE", "it's/an/image")
         fragment = kv_metadata_sql()
         assert "it''s/an/image" in fragment
@@ -5089,7 +5089,7 @@ class TestBuildProvenance:
     @pytest.mark.timeout(30)
     def test_a_failed_stamp_never_stops_a_write(self, monkeypatch):
         """Provenance is worth having, not worth failing a build over."""
-        import cng_datasets.provenance as provenance
+        import hexbuild.provenance as provenance
         monkeypatch.setattr(provenance, "build_metadata",
                             lambda: (_ for _ in ()).throw(RuntimeError("boom")))
         assert provenance.kv_metadata_sql() == ""
@@ -5141,7 +5141,7 @@ class TestEmptyCells:
         return path
 
     def _processor(self, raster, temp_dir, name, **kwargs):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         out = os.path.join(temp_dir, name)
         return RasterProcessor(
             input_path=raster, output_parquet_path=out, h3_resolution=7,
@@ -5221,7 +5221,7 @@ class TestMosaicScratch:
 
     def _mosaic(self, tiles, out, workdir, monkeypatch, **kwargs):
         """Run create_mosaic_cog, keeping its workdir to inspect."""
-        from cng_datasets.raster.cog import create_mosaic_cog
+        from hexbuild.raster.cog import create_mosaic_cog
         os.makedirs(workdir)
         monkeypatch.setattr(tempfile, "mkdtemp", lambda **k: workdir)
         monkeypatch.setattr(shutil, "rmtree", lambda *a, **k: None)
@@ -5286,7 +5286,7 @@ class TestMosaicScratch:
         assert set(np.unique(arr)) == {-9999, 11, 22}
 
     def test_shares_target_grid(self, temp_dir):
-        from cng_datasets.raster.cog import _shares_target_grid
+        from hexbuild.raster.cog import _shares_target_grid
         data = np.zeros((10, 10), dtype=np.uint8)
         a = self._tile(os.path.join(temp_dir, "a.tif"), 0.0, data)
         b = self._tile(os.path.join(temp_dir, "b.tif"), 0.1, data)
@@ -5306,7 +5306,7 @@ class TestChunkUsageReport:
     the fan-out's figures into a size for the next build (issue #183)."""
 
     def _cgroup(self, tmp_path, monkeypatch, limit="8589934592", anon=1 << 30):
-        from cng_datasets import h3_chunks
+        from hexbuild import h3_chunks
         cg = tmp_path / "cgroup"
         cg.mkdir()
         (cg / "memory.max").write_text(limit + "\n")
@@ -5323,7 +5323,7 @@ class TestChunkUsageReport:
     @pytest.mark.timeout(30)
     def test_pod_usage_reads_a_bounded_cgroup(self, tmp_path, monkeypatch):
         import time
-        from cng_datasets import h3_chunks
+        from hexbuild import h3_chunks
         cg = self._cgroup(tmp_path, monkeypatch)
         h3_chunks.start_usage_monitor(interval_s=0.02)
         (cg / "memory.stat").write_text(f"anon {2 << 30}\nfile 1\n")
@@ -5339,7 +5339,7 @@ class TestChunkUsageReport:
 
     @pytest.mark.timeout(10)
     def test_an_enforced_quota_is_read_directly(self, tmp_path, monkeypatch):
-        from cng_datasets import h3_chunks
+        from hexbuild import h3_chunks
         cg = self._cgroup(tmp_path, monkeypatch)
         (cg / "cpu.max").write_text("250000 100000\n")
         monkeypatch.delenv("CNG_POD_CPU")
@@ -5348,7 +5348,7 @@ class TestChunkUsageReport:
     @pytest.mark.timeout(10)
     def test_an_unbounded_cgroup_measures_nothing(self, tmp_path, monkeypatch):
         """Its counters are the whole host's."""
-        from cng_datasets import h3_chunks
+        from hexbuild import h3_chunks
         self._cgroup(tmp_path, monkeypatch, limit="max")
         h3_chunks.start_usage_monitor()
         usage = h3_chunks.pod_usage()
@@ -5356,7 +5356,7 @@ class TestChunkUsageReport:
         assert all(v is None for v in usage.values())
 
     def _markers(self, tmp_path, monkeypatch, usages):
-        from cng_datasets import h3_chunks
+        from hexbuild import h3_chunks
         chunks = tmp_path / "chunks"
         con = duckdb.connect()
         for i, usage in enumerate(usages):
@@ -5375,7 +5375,7 @@ class TestChunkUsageReport:
 
     @pytest.mark.timeout(30)
     def test_suggestion_is_tight_on_memory_and_mean_on_cpu(self, tmp_path, monkeypatch, capsys):
-        from cng_datasets.raster.merge import report_chunk_usage
+        from hexbuild.raster.merge import report_chunk_usage
         chunks = self._markers(tmp_path, monkeypatch, [
             self._usage(6.0, 4.1, 3.3), self._usage(5.0, 3.0, 2.9), self._usage(2.0, 1.0, 1.1)])
         summary = report_chunk_usage(chunks)
@@ -5389,7 +5389,7 @@ class TestChunkUsageReport:
 
     @pytest.mark.timeout(30)
     def test_without_anon_samples_the_cgroup_peak_is_the_basis(self, tmp_path, monkeypatch):
-        from cng_datasets.raster.merge import report_chunk_usage
+        from hexbuild.raster.merge import report_chunk_usage
         chunks = self._markers(tmp_path, monkeypatch, [
             self._usage(6.0, None, 3.0), self._usage(2.0, 1.0, 3.0)])
         assert report_chunk_usage(chunks)["suggested_memory"] == "8Gi"  # 6 x 1.25 = 7.5
@@ -5397,7 +5397,7 @@ class TestChunkUsageReport:
     @pytest.mark.timeout(30)
     def test_markers_without_usage_report_nothing(self, tmp_path, monkeypatch):
         """Older builds' markers, and pods outside a bounded cgroup."""
-        from cng_datasets.raster.merge import report_chunk_usage
+        from hexbuild.raster.merge import report_chunk_usage
         old = tmp_path / "old" / "_manifest"
         old.mkdir(parents=True)
         duckdb.connect().execute(
@@ -5424,7 +5424,7 @@ class TestChunkUsageReport:
         """The printed suggestion dies with the Job's log and the purged
         markers, so a successful merge writes it down, with its shape (#369)."""
         import json
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
         chunks, merged = self._merge_fixture(tmp_path, monkeypatch, [
             self._usage(6.0, 4.1, 3.3), self._usage(5.0, 3.0, 2.9)])
         out = tmp_path / "ds.usage.json"
@@ -5446,7 +5446,7 @@ class TestChunkUsageReport:
     @pytest.mark.timeout(60)
     def test_a_refused_merge_writes_no_usage(self, tmp_path, monkeypatch):
         """The record describes builds that published, not ones that did not."""
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
         chunks, merged = self._merge_fixture(tmp_path, monkeypatch, [self._usage(6.0, 4.1, 3.3)])
         out = tmp_path / "ds.usage.json"
         with pytest.raises(RuntimeError, match="Incomplete fan-out"):
@@ -5456,7 +5456,7 @@ class TestChunkUsageReport:
 
     @pytest.mark.timeout(60)
     def test_markers_without_usage_write_no_file(self, tmp_path, monkeypatch):
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
         chunks, merged = self._merge_fixture(
             tmp_path, monkeypatch, [dict.fromkeys(self._usage(1, 1, 1))])
         out = tmp_path / "ds.usage.json"
@@ -5466,7 +5466,7 @@ class TestChunkUsageReport:
     @pytest.mark.timeout(60)
     def test_a_failed_usage_write_does_not_fail_the_merge(self, tmp_path, monkeypatch, capsys):
         """The dataset is already published; a merge rerun for a record is waste."""
-        from cng_datasets.raster import merge
+        from hexbuild.raster import merge
         chunks, merged = self._merge_fixture(tmp_path, monkeypatch, [self._usage(6.0, 4.1, 3.3)])
 
         def boom(*a, **k):
@@ -5527,7 +5527,7 @@ class TestCogStatistics:
 
     @pytest.mark.timeout(60)
     def test_create_cog_embeds_band_statistics(self, temp_dir):
-        from cng_datasets.raster import create_cog
+        from hexbuild.raster import create_cog
         src, data = self._source(os.path.join(temp_dir, "src.tif"))
         out = os.path.join(temp_dir, "out.tif")
         create_cog(input_path=src, output_path=out, nodata_value=self.NODATA)
@@ -5535,7 +5535,7 @@ class TestCogStatistics:
 
     @pytest.mark.timeout(60)
     def test_mosaic_cog_embeds_band_statistics(self, temp_dir):
-        from cng_datasets.raster.cog import create_mosaic_cog
+        from hexbuild.raster.cog import create_mosaic_cog
         src, data = self._source(os.path.join(temp_dir, "src.tif"))
         out = os.path.join(temp_dir, "mosaic.tif")
         create_mosaic_cog([src], out, nodata=self.NODATA, resampling="nearest")
@@ -5588,7 +5588,7 @@ class TestCutline:
         return g
 
     def _cog(self, tmp, **kwargs):
-        from cng_datasets.raster.cog import create_mosaic_cog
+        from hexbuild.raster.cog import create_mosaic_cog
         out = os.path.join(tmp, "out.tif")
         create_mosaic_cog([os.path.join(tmp, "src.tif")], out,
                           overview_resampling="mode", resampling="bilinear", **kwargs)
@@ -5629,7 +5629,7 @@ class TestCutline:
             gt, arr, _ = self._cog(tmp, cutline=os.path.join(tmp, "cut.geojson"),
                                    cutline_where="iso3 = 'ECU'")
             assert gt[0] == pytest.approx(-79.20) and arr.shape == (20, 15)
-            from cng_datasets.raster.cog import create_mosaic_cog
+            from hexbuild.raster.cog import create_mosaic_cog
             with pytest.raises(ValueError, match="no features"):
                 create_mosaic_cog([os.path.join(tmp, "src.tif")], os.path.join(tmp, "x.tif"),
                                   cutline=os.path.join(tmp, "cut.geojson"),
@@ -5661,7 +5661,7 @@ class TestCutline:
 
     @pytest.mark.timeout(30)
     def test_no_nodata_is_refused(self):
-        from cng_datasets.raster.cog import create_mosaic_cog
+        from hexbuild.raster.cog import create_mosaic_cog
         with tempfile.TemporaryDirectory() as tmp:
             self._raster(os.path.join(tmp, "src.tif"), nodata=None)
             self._polygons(os.path.join(tmp, "cut.geojson"))
@@ -5674,7 +5674,7 @@ class TestCutline:
 
     @pytest.mark.timeout(30)
     def test_cutline_and_extent_exclude_each_other(self):
-        from cng_datasets.raster.cog import create_mosaic_cog
+        from hexbuild.raster.cog import create_mosaic_cog
         with pytest.raises(ValueError, match="Pass one"):
             create_mosaic_cog(["a.tif"], "b.tif", cutline="c.geojson",
                               target_extent=(0, 0, 1, 1))
@@ -5692,7 +5692,7 @@ class TestCutline:
                                   "--cutline-where", "iso3 = 'ECU'"], 15)):
                 out = os.path.join(tmp, "cli.tif")
                 run = subprocess.run(
-                    [sys.executable, "-m", "cng_datasets.cli", "raster", "--input",
+                    [sys.executable, "-m", "hexbuild.cli", "raster", "--input",
                      os.path.join(tmp, "src.tif"), "--output-cog", out,
                      "--hex-resampling", "mode", "--resampling", "nearest", *flags],
                     capture_output=True, text=True)
@@ -5703,7 +5703,7 @@ class TestCutline:
 
     @pytest.mark.timeout(60)
     def test_processor_clips_a_single_input(self):
-        from cng_datasets.raster.cog import RasterProcessor
+        from hexbuild.raster.cog import RasterProcessor
         with tempfile.TemporaryDirectory() as tmp:
             self._raster(os.path.join(tmp, "src.tif"))
             p = RasterProcessor(os.path.join(tmp, "src.tif"),
@@ -5719,7 +5719,7 @@ class TestTotalReducer:
     true area (#105), so SUM() over the table is the raster's grand total."""
 
     def test_per_area_units(self):
-        from cng_datasets.raster.cog import per_area_unit, total_units
+        from hexbuild.raster.cog import per_area_unit, total_units
         for units, unit, factor in (("Mg/ha", "ha", 100.0), ("Mg ha-1", "ha", 100.0),
                                     ("Mg C ha⁻¹", "ha", 100.0), ("t per hectare", "ha", 100.0),
                                     ("persons/km2", "km2", 1.0), ("people per km²", "km2", 1.0),
@@ -5734,7 +5734,7 @@ class TestTotalReducer:
         assert total_units("/ha") == "/ha x area"
 
     def test_reducer_and_units_must_agree(self):
-        from cng_datasets.raster.cog import check_value_units
+        from hexbuild.raster.cog import check_value_units
         with pytest.raises(ValueError, match="needs --value-units"):
             check_value_units("total", None)
         with pytest.raises(ValueError, match="per-area denominator"):
@@ -5758,7 +5758,7 @@ class TestTotalReducer:
         ds = None
 
     def _hex_total(self, tmp, lat0, **kwargs):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         src = os.path.join(tmp, f"d{lat0}.tif")
         self._density(src, lat0)
         out = os.path.join(tmp, f"hex{lat0}")
@@ -5801,7 +5801,7 @@ class TestTotalReducer:
 
     @pytest.mark.timeout(30)
     def test_warp_centroid_refuses_total(self):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         with tempfile.TemporaryDirectory() as tmp:
             src = os.path.join(tmp, "d.tif")
             self._density(src, 0.0)
@@ -5812,7 +5812,7 @@ class TestTotalReducer:
 
     @pytest.mark.timeout(30)
     def test_sum_warns_on_a_per_area_band(self, capsys):
-        from cng_datasets.raster import RasterProcessor
+        from hexbuild.raster import RasterProcessor
         with tempfile.TemporaryDirectory() as tmp:
             src = os.path.join(tmp, "d.tif")
             self._density(src, 0.0)

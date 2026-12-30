@@ -11,7 +11,7 @@ import yaml
 gdal = pytest.importorskip("osgeo.gdal")
 from osgeo import osr  # noqa: E402
 
-from cng_datasets.raster.render import (  # noqa: E402
+from hexbuild.raster.render import (  # noqa: E402
     cog_render,
     thumbnail_key,
     thumbnail_png,
@@ -173,8 +173,8 @@ class TestWriteRenders:
 class TestWorkflowStep:
     @pytest.mark.timeout(10)
     def test_raster_workflow_renders_each_cog_it_wrote(self, monkeypatch):
-        from cng_datasets.k8s.workflows import generate_raster_workflow
-        import cng_datasets.raster.cog as cog
+        from hexbuild.k8s.workflows import generate_raster_workflow
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: False)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_raster_workflow(dataset_name="lc/nlcd", source_urls="s3://src/n_{year}.tif",
@@ -183,7 +183,7 @@ class TestWorkflowStep:
             wf = yaml.safe_load((Path(tmpdir) / "workflow.yaml").read_text())
             cm = yaml.safe_load((Path(tmpdir) / "configmap.yaml").read_text())
         cmd = job["spec"]["template"]["spec"]["containers"][0]["command"][2]
-        assert ("cng-datasets cog-render s3://public-lc/lc/nlcd-2000-cog.tif "
+        assert ("hexbuild cog-render s3://public-lc/lc/nlcd-2000-cog.tif "
                 "s3://public-lc/lc/nlcd-2001-cog.tif --output s3://public-lc/lc/nlcd.render.json") in cmd
         script = wf["spec"]["template"]["spec"]["containers"][0]["args"][0]
         assert (script.index("wait_job lc-nlcd-hex ") < script.index("-f /yamls/lc-nlcd-render.yaml")
@@ -192,8 +192,8 @@ class TestWorkflowStep:
 
     @pytest.mark.timeout(10)
     def test_no_render_for_a_source_cog(self, monkeypatch):
-        from cng_datasets.k8s.workflows import generate_raster_workflow
-        import cng_datasets.raster.cog as cog
+        from hexbuild.k8s.workflows import generate_raster_workflow
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_raster_workflow(dataset_name="ras", source_urls="https://e.com/x.tif",

@@ -29,7 +29,7 @@ from typing import List, NamedTuple, Optional, Sequence, Tuple
 import duckdb
 import numpy as np
 
-from cng_datasets.storage.s3 import configure_s3_credentials
+from hexbuild.storage.s3 import configure_s3_credentials
 from .h3_tiling import (
     _native_res_sql,
     _polygon_cells_sql,

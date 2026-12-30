@@ -1,6 +1,6 @@
 # Examples
 
-Real-world examples of using the CNG Datasets toolkit.
+Real-world examples of using the hexbuild toolkit.
 
 ## Vector Processing Examples
 
@@ -9,7 +9,7 @@ Real-world examples of using the CNG Datasets toolkit.
 Large-scale protected areas processing:
 
 ```python
-from cng_datasets.vector import H3VectorProcessor
+from hexbuild.vector import H3VectorProcessor
 
 processor = H3VectorProcessor(
     input_url="s3://public-wdpa/wdpa.parquet",
@@ -29,7 +29,7 @@ See: `catalog/wdpa/`
 Historical redlining polygon processing:
 
 ```python
-from cng_datasets.vector import H3VectorProcessor
+from hexbuild.vector import H3VectorProcessor
 
 processor = H3VectorProcessor(
     input_url="s3://public-redlining/redlining.parquet",
@@ -49,7 +49,7 @@ See: `catalog/mappinginequality/`
 Protected Areas Database of the United States:
 
 ```python
-from cng_datasets.vector import H3VectorProcessor
+from hexbuild.vector import H3VectorProcessor
 
 processor = H3VectorProcessor(
     input_url="s3://public-padus/padus.parquet",
@@ -70,7 +70,7 @@ See: `catalog/pad-us/`
 Global wetlands raster to H3:
 
 ```python
-from cng_datasets.raster import RasterProcessor
+from hexbuild.raster import RasterProcessor
 
 # Create COG
 processor = RasterProcessor(
@@ -101,7 +101,7 @@ See: `wetlands/glwd/` directory
 Species range maps processing:
 
 ```python
-from cng_datasets.raster import RasterProcessor
+from hexbuild.raster import RasterProcessor
 import glob
 from pathlib import Path
 
@@ -129,7 +129,7 @@ See: `catalog/iucn/`
 
 ```bash
 # Generate workflow
-cng-datasets workflow \
+hexbuild workflow \
   --dataset wdpa \
   --source-url https://d1gam3xoknrgr2.cloudfront.net/current/WDPA_WDOECM_Nov2024_Public_all_gdb.zip \
   --bucket public-wdpa \
@@ -145,7 +145,7 @@ kubectl apply -f wdpa/k8s/configmap.yaml -f wdpa/k8s/workflow.yaml
 ### Raster Dataset Workflow
 
 ```bash
-cng-datasets raster-workflow \
+hexbuild raster-workflow \
   --dataset glwd \
   --source-url https://example.com/glwd.tif \
   --bucket public-wetlands \
@@ -164,7 +164,7 @@ partitioned as `hex/year=<year>/h0=<cell>/data_0.parquet`. `--h0-cells` keeps a
 regional source to the h0 cells it covers (here CONUS):
 
 ```bash
-cng-datasets raster-workflow \
+hexbuild raster-workflow \
   --dataset nlcd/annual \
   --source-url "https://example.com/Annual_NLCD_LndCov_{year}_CU_C1V1.tif" \
   --years 1985,1990,2015-2024 \
@@ -178,7 +178,7 @@ cng-datasets raster-workflow \
 ### Climate Cube Workflow
 
 ```bash
-cng-datasets mdim-workflow \
+hexbuild mdim-workflow \
   --dataset climate/loca2-tasmax \
   --input 'ZARR:"/vsicurl/https://cadcat.s3.us-west-2.amazonaws.com/loca2/ucsd/gfdl-esm4/ssp370/r1i1p1f1/day/tasmax/d03"' \
   --variable tasmax --bucket public-climate \
@@ -194,7 +194,7 @@ See [Multidimensional processing](mdim_processing.md) for the options.
 Sync datasets across cloud providers:
 
 ```python
-from cng_datasets.storage import RcloneSync
+from hexbuild.storage import RcloneSync
 
 syncer = RcloneSync()
 

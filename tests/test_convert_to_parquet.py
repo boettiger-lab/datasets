@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 import duckdb
-from cng_datasets.vector.convert_to_parquet import (
+from hexbuild.vector.convert_to_parquet import (
     convert_to_parquet,
     build_read_reproject_query,
     write_with_duckdb,
@@ -78,9 +78,9 @@ class TestLocalizeGdb:
             os.makedirs(cmd[-1], exist_ok=True)  # simulate rclone creating the dir
             open(os.path.join(cmd[-1], "gdb"), "w").close()
 
-        with patch("cng_datasets.vector.convert_to_parquet.shutil.which",
+        with patch("hexbuild.vector.convert_to_parquet.shutil.which",
                    return_value="/usr/bin/rclone"), \
-             patch("cng_datasets.vector.convert_to_parquet.subprocess.run",
+             patch("hexbuild.vector.convert_to_parquet.subprocess.run",
                    side_effect=fake_run):
             local, tmp_dir = _localize_gdb(
                 "s3://public-wui/raw/US_WUI_block_1990_2020_change_v4.gdb"
@@ -110,9 +110,9 @@ class TestLocalizeGdb:
             if objects:
                 open(os.path.join(cmd[-1], "gdb"), "w").close()
 
-        with patch("cng_datasets.vector.convert_to_parquet.shutil.which",
+        with patch("hexbuild.vector.convert_to_parquet.shutil.which",
                    return_value="/usr/bin/rclone"), \
-             patch("cng_datasets.vector.convert_to_parquet.subprocess.run",
+             patch("hexbuild.vector.convert_to_parquet.subprocess.run",
                    side_effect=fake_run):
             local, tmp_dir = _localize_gdb(url)
         import shutil as _sh
@@ -120,7 +120,7 @@ class TestLocalizeGdb:
         return captured["src"], local, tmp_dir
 
     @pytest.mark.parametrize("url, env", [
-        # The public address `cng-datasets workflow` writes for a source (#389)
+        # The public address `hexbuild workflow` writes for a source (#389)
         ("https://s3-west.nrp-nautilus.io/public-tpl/raw/ds672.gdb", {}),
         ("https://store.example.org/public-tpl/raw/ds672.gdb/",
          {"AWS_PUBLIC_ENDPOINT": "store.example.org"}),
@@ -139,7 +139,7 @@ class TestLocalizeGdb:
     def test_https_gdb_elsewhere_is_refused_with_advice(self, monkeypatch):
         monkeypatch.delenv("AWS_PUBLIC_ENDPOINT", raising=False)
         monkeypatch.delenv("AWS_S3_ENDPOINT", raising=False)
-        with patch("cng_datasets.vector.convert_to_parquet.shutil.which",
+        with patch("hexbuild.vector.convert_to_parquet.shutil.which",
                    return_value="/usr/bin/rclone"):
             with pytest.raises(ValueError, match="s3://<bucket>/<path>.gdb"):
                 _localize_gdb("https://example.org/data/x.gdb")
@@ -150,7 +150,7 @@ class TestLocalizeGdb:
             self._localize("s3://public-tpl/raw/gone.gdb", objects=False)
 
     def test_remote_gdb_without_rclone_raises(self):
-        with patch("cng_datasets.vector.convert_to_parquet.shutil.which",
+        with patch("hexbuild.vector.convert_to_parquet.shutil.which",
                    return_value=None):
             with pytest.raises(RuntimeError, match="rclone not found"):
                 _localize_gdb("s3://bucket/x.gdb")
@@ -192,7 +192,7 @@ class TestGeometryColumnName:
         assert rows[0][0] == "a" and rows[0][1] == pytest.approx(1e-4, rel=1e-3)
 
     def test_detects_a_crs_typed_geometry_column(self, tmp_path):
-        from cng_datasets.vector.convert_to_parquet import get_geometry_column
+        from hexbuild.vector.convert_to_parquet import get_geometry_column
         src = self._source(tmp_path, "GPKG", "the_geom", "gpkg")
         assert get_geometry_column(src, layer="parcels") == ("the_geom", False)
 
@@ -1914,7 +1914,7 @@ class TestDownloadAndExtractS3Rewrite:
                 with open(dest, "wb") as f:
                     f.write(zip_bytes)
 
-            with patch("cng_datasets.vector.convert_to_parquet.urlretrieve", fake_retrieve):
+            with patch("hexbuild.vector.convert_to_parquet.urlretrieve", fake_retrieve):
                 download_and_extract("s3://public-ca30x30/raw/ds2788.zip", d)
 
     def test_nrp_bucket_still_works(self):
@@ -1931,7 +1931,7 @@ class TestDownloadAndExtractS3Rewrite:
                 with open(dest, "wb") as f:
                     f.write(zip_bytes)
 
-            with patch("cng_datasets.vector.convert_to_parquet.urlretrieve", fake_retrieve):
+            with patch("hexbuild.vector.convert_to_parquet.urlretrieve", fake_retrieve):
                 download_and_extract("s3://nrp-nautilus.io/some/path.zip", d)
 
 
@@ -2166,7 +2166,7 @@ class TestFeatureCountReporting:
         The count is checked before the upload, so a short read never reaches
         the bucket — the FMMP case was consumed from S3 for two months.
         """
-        import cng_datasets.vector.convert_to_parquet as cp
+        import hexbuild.vector.convert_to_parquet as cp
         uploads = []
         monkeypatch.setattr(cp, "upload_to_s3", lambda *a, **k: uploads.append(a))
 
@@ -2177,7 +2177,7 @@ class TestFeatureCountReporting:
 
     @pytest.mark.timeout(60)
     def test_matching_count_still_uploads(self, tmp_path, monkeypatch):
-        import cng_datasets.vector.convert_to_parquet as cp
+        import hexbuild.vector.convert_to_parquet as cp
         uploads = []
         monkeypatch.setattr(cp, "upload_to_s3", lambda *a, **k: uploads.append(a))
 
@@ -2363,7 +2363,7 @@ class TestAntimeridianSplit:
         -100 to 100 cannot say which way its edges run.
         """
         import shapely
-        from cng_datasets.vector.convert_to_parquet import split_dateline_wkb
+        from hexbuild.vector.convert_to_parquet import split_dateline_wkb
         wide = shapely.to_wkb(shapely.Polygon(self._lonlat_box(-100, 100, 0, 10, n=200)))
         assert split_dateline_wkb(wide) == wide
 
@@ -2376,7 +2376,7 @@ class TestAntimeridianSplit:
     def test_an_invalid_crosser_is_repaired_not_raised(self):
         """GEOS's intersection raises on an invalid crosser (issue #315)."""
         import shapely
-        from cng_datasets.vector.convert_to_parquet import split_dateline_wkb
+        from hexbuild.vector.convert_to_parquet import split_dateline_wkb
         wrapped = [((x + 180) % 360 - 180, y) for x, y in self._bowtie(179.5)]
         out = shapely.from_wkb(split_dateline_wkb(shapely.to_wkb(shapely.Polygon(wrapped))))
         assert out.is_valid
@@ -2626,7 +2626,7 @@ class TestPolarPolygons:
 
     @pytest.mark.timeout(60)
     def test_a_converted_polar_cap_hexes_over_the_pole(self, tmp_path):
-        from cng_datasets.vector.h3_tiling import geom_to_h3_cells, setup_duckdb_connection
+        from hexbuild.vector.h3_tiling import geom_to_h3_cells, setup_duckdb_connection
         _, _, out = self._convert(tmp_path, 3413, self._lat_circle(80))
         con = setup_duckdb_connection()
         con.execute(f"CREATE TABLE feats AS SELECT name, geom FROM '{out}'")
@@ -2761,7 +2761,7 @@ class TestRepeatedColumnNames:
         return str(path)
 
     def test_unique_column_names(self):
-        from cng_datasets.vector.convert_to_parquet import unique_column_names
+        from hexbuild.vector.convert_to_parquet import unique_column_names
         assert unique_column_names(["a", "B", "b", "A", "a_2"]) == ["a", "B", "b_2", "A_3", "a_2"]
         assert unique_column_names(["x", "y"]) == ["x", "y"]
 
@@ -2785,7 +2785,7 @@ class TestRepeatedColumnNames:
     def test_a_source_without_repeats_reads_plainly(self, tmp_path):
         import geopandas as gpd
         from shapely.geometry import Point
-        from cng_datasets.vector.convert_to_parquet import st_read_sql
+        from hexbuild.vector.convert_to_parquet import st_read_sql
         path = str(tmp_path / "plain.gpkg")
         gpd.GeoDataFrame({"a": [1]}, geometry=[Point(0, 0)], crs=4326).to_file(path)
         assert st_read_sql(path, None) == f"ST_Read('{path}')"

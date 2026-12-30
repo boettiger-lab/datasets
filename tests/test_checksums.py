@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cng_datasets.storage.checksums import (
+from hexbuild.storage.checksums import (
     compute_checksums,
     sha256_multihash,
     write_checksums,
@@ -51,7 +51,7 @@ class TestLocal:
         doc = compute_checksums([str(tree / "ds.parquet"), str(tree / "ds.pmtiles"),
                                  str(tree / "ds" / "hex") + "/"])
         assert "bucket" not in doc
-        assert doc["generator"].startswith("cng-datasets ")
+        assert doc["generator"].startswith("hexbuild ")
         files = doc["files"]
         assert len(files) == 4
         assert files[str(tree / "ds.parquet")]["file:size"] == 13
@@ -100,9 +100,9 @@ class TestLocal:
         assert json.loads(out.read_text()) == doc
 
     def test_cli(self, tree, monkeypatch, capsys):
-        from cng_datasets import cli
+        from hexbuild import cli
         out = tree / "ds.checksums.json"
-        monkeypatch.setattr(sys, "argv", ["cng-datasets", "checksums", str(tree / "ds.parquet"),
+        monkeypatch.setattr(sys, "argv", ["hexbuild", "checksums", str(tree / "ds.parquet"),
                                           str(tree / "ds" / "hex") + "/", "--output", str(out)])
         cli.main()
         doc = json.loads(out.read_text())
@@ -193,7 +193,7 @@ class TestS3:
                             client=s3)
 
     def test_endpoint_from_the_job_environment(self, monkeypatch):
-        from cng_datasets.storage.checksums import s3_client
+        from hexbuild.storage.checksums import s3_client
         monkeypatch.setenv("AWS_S3_ENDPOINT", "rook-ceph-rgw-nautiluss3.rook")
         monkeypatch.setenv("AWS_HTTPS", "false")
         monkeypatch.setenv("AWS_ACCESS_KEY_ID", "k")
@@ -216,8 +216,8 @@ def _command(tmpdir, name):
 class TestWorkflowStep:
     @pytest.mark.timeout(10)
     def test_vector_workflow_checksums_every_output_last(self, monkeypatch):
-        from cng_datasets.k8s.workflows import generate_dataset_workflow
-        import cng_datasets.k8s.workflows as wf
+        from hexbuild.k8s.workflows import generate_dataset_workflow
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(dataset_name="census/county", source_urls="https://e.com/x.gpkg",
@@ -225,7 +225,7 @@ class TestWorkflowStep:
             cmd = _command(tmpdir, "census-county")
             script = _script(tmpdir)
             cm = yaml.safe_load((Path(tmpdir) / "configmap.yaml").read_text())
-        assert ("cng-datasets checksums s3://public-census/census/county.parquet "
+        assert ("hexbuild checksums s3://public-census/census/county.parquet "
                 "s3://public-census/census/county.pmtiles s3://public-census/census/county/hex/ "
                 "--output s3://public-census/census/county.checksums.json") in cmd
         apply = script.index("-f /yamls/census-county-checksums.yaml")
@@ -235,8 +235,8 @@ class TestWorkflowStep:
 
     @pytest.mark.timeout(10)
     def test_chunked_pmtiles_are_merged_before_the_checksums(self, monkeypatch):
-        from cng_datasets.k8s.workflows import generate_dataset_workflow
-        import cng_datasets.k8s.workflows as wf
+        from hexbuild.k8s.workflows import generate_dataset_workflow
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(dataset_name="nwi", source_urls="https://e.com/x.gpkg",
@@ -247,8 +247,8 @@ class TestWorkflowStep:
 
     @pytest.mark.timeout(10)
     def test_raster_lists_the_cogs_it_wrote_per_year(self, monkeypatch):
-        from cng_datasets.k8s.workflows import generate_raster_workflow
-        import cng_datasets.raster.cog as cog
+        from hexbuild.k8s.workflows import generate_raster_workflow
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: False)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_raster_workflow(dataset_name="lc/nlcd", source_urls="s3://src/n_{year}.tif",
@@ -261,8 +261,8 @@ class TestWorkflowStep:
 
     @pytest.mark.timeout(10)
     def test_a_source_cog_is_not_an_output(self, monkeypatch):
-        from cng_datasets.k8s.workflows import generate_raster_workflow
-        import cng_datasets.raster.cog as cog
+        from hexbuild.k8s.workflows import generate_raster_workflow
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_raster_workflow(dataset_name="ras", source_urls="https://e.com/x.tif",
@@ -289,8 +289,8 @@ class TestEveryAppliedStepIsShipped:
     @pytest.mark.timeout(10)
     @pytest.mark.parametrize("chunks", [None, 4])
     def test_vector(self, monkeypatch, chunks):
-        from cng_datasets.k8s.workflows import generate_dataset_workflow
-        import cng_datasets.k8s.workflows as wf
+        from hexbuild.k8s.workflows import generate_dataset_workflow
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(dataset_name="vec", source_urls="https://e.com/x.gpkg",
@@ -301,8 +301,8 @@ class TestEveryAppliedStepIsShipped:
     @pytest.mark.timeout(10)
     @pytest.mark.parametrize("is_cog,chunk_resolution", [(True, 0), (False, 0), (True, 1)])
     def test_raster(self, monkeypatch, is_cog, chunk_resolution):
-        from cng_datasets.k8s.workflows import generate_raster_workflow
-        import cng_datasets.raster.cog as cog
+        from hexbuild.k8s.workflows import generate_raster_workflow
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: is_cog)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_raster_workflow(dataset_name="ras", source_urls="https://e.com/x.tif",

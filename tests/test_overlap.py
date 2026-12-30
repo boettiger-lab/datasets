@@ -5,9 +5,9 @@ import tempfile
 
 import pytest
 
-from cng_datasets.vector import h3_overlap, h3_tiling
-from cng_datasets.vector.h3_overlap import overlap_cells
-from cng_datasets.vector.h3_tiling import (
+from hexbuild.vector import h3_overlap, h3_tiling
+from hexbuild.vector.h3_overlap import overlap_cells
+from hexbuild.vector.h3_tiling import (
     H3VectorProcessor,
     geom_to_h3_cells,
     parse_resolution_by_area,

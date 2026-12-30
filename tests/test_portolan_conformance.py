@@ -1,4 +1,4 @@
-"""Portolan conformance of the files cng-datasets writes (issue #340).
+"""Portolan conformance of the files hexbuild writes (issue #340).
 
 Builds a small vector dataset (GeoParquet and hex) and a COG with the same code
 the workflows run, wraps them in the smallest catalog rashid will read, and
@@ -27,7 +27,7 @@ import pytest
 RASHID = os.environ.get("RASHID") or shutil.which("rashid")
 pytestmark = pytest.mark.skipif(not RASHID, reason="rashid not installed (set RASHID)")
 
-# The rule families that judge the bytes cng-datasets writes.
+# The rule families that judge the bytes hexbuild writes.
 FILE_RULES = ("PTL-DAT-", "PTL-AST-003", "PTL-AST-004", "PTL-PRT-")
 
 # Findings in those families that are known and accepted, with the reason.
@@ -58,9 +58,9 @@ def _features(n=3000):
 
 
 def _build_vector(root):
-    from cng_datasets.vector.convert_to_parquet import convert_to_parquet
-    from cng_datasets.vector.h3_tiling import H3VectorProcessor
-    from cng_datasets.vector.repartition import repartition_by_h0
+    from hexbuild.vector.convert_to_parquet import convert_to_parquet
+    from hexbuild.vector.h3_tiling import H3VectorProcessor
+    from hexbuild.vector.repartition import repartition_by_h0
 
     src = root / "src.geojson"
     src.write_text(json.dumps(_features()))
@@ -84,7 +84,7 @@ def _build_vector(root):
 def _build_raster(root):
     import numpy as np
     from osgeo import gdal, osr
-    from cng_datasets.raster import create_cog
+    from hexbuild.raster import create_cog
 
     coll = root / "cat" / "ras"
     coll.mkdir(parents=True)
@@ -107,7 +107,7 @@ def _build_raster(root):
 
 def _files(coll, targets):
     """file:size and file:checksum for each target, from the checksums step."""
-    from cng_datasets.storage.checksums import write_checksums
+    from hexbuild.storage.checksums import write_checksums
     return write_checksums([str(coll / t) for t in targets], str(coll / "checksums.json"))
 
 
@@ -168,7 +168,7 @@ def catalog(tmp_path_factory):
     (ras / "collection.json").write_text(json.dumps(ras_json, indent=2))
 
     cat = {"type": "Catalog", "stac_version": "1.1.0", "id": "conformance",
-           "description": "cng-datasets conformance fixtures",
+           "description": "hexbuild conformance fixtures",
            "links": [{"rel": "root", "href": "./catalog.json", "type": "application/json"},
                      {"rel": "child", "href": "./vec/collection.json", "type": "application/json"},
                      {"rel": "child", "href": "./ras/collection.json", "type": "application/json"}]}

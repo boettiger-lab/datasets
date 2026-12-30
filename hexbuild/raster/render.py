@@ -24,7 +24,7 @@ needs no browser or tile server.
 Output, keyed by object key like the checksums file, for the STAC author to
 merge into ``renders`` (adding ``title`` and ``assets``)::
 
-    {"bucket": "...", "generator": "cng-datasets x.y.z", "created": "...",
+    {"bucket": "...", "generator": "hexbuild x.y.z", "created": "...",
      "renders": {"lc/nlcd-2001-cog.tif": {"colormap_name": "viridis",
                                           "rescale": [[0.0, 95.0]], "nodata": 255,
                                           "thumbnail": "lc/nlcd-2001-cog.thumbnail.png"}}}
@@ -271,7 +271,7 @@ def write_renders(cogs: List[str], output: str, thumbnails: bool = True,
         renders[key] = render
         print(f"  {key}: {json.dumps({k: v for k, v in render.items() if k != 'colormap'})}")
 
-    doc = {"generator": f"cng-datasets {__version__}",
+    doc = {"generator": f"hexbuild {__version__}",
            "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "renders": renders}
     if bucket:

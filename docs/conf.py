@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.abspath('..'))
 # -- Project information -----------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
-project = 'CNG Datasets'
+project = 'hexbuild'
 copyright = '2026, Boettiger Lab'
 author = 'Boettiger Lab'
 release = '0.22.13'
@@ -40,7 +40,7 @@ exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store', 'README.md', 'superpower
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#options-for-html-output
 
 html_theme = 'furo'
-html_title = 'CNG Datasets Toolkit'
+html_title = 'hexbuild'
 
 html_theme_options = {
     "sidebar_hide_name": False,

@@ -15,7 +15,7 @@ The raster processing module provides tools to:
 ### Python API
 
 ```python
-from cng_datasets.raster import RasterProcessor
+from hexbuild.raster import RasterProcessor
 
 # Process raster to COG and H3-indexed parquet
 processor = RasterProcessor(
@@ -39,13 +39,13 @@ processor.process_all_h0_regions()
 
 ```bash
 # Create COG only
-cng-datasets raster \
+hexbuild raster \
     --input wetlands.tif \
     --output-cog s3://bucket/wetlands-cog.tif \
     --compression deflate
 
 # Raster to H3 parquet (auto-detect resolution)
-cng-datasets raster \
+hexbuild raster \
     --input wetlands.tif \
     --output-parquet s3://bucket/wetlands/hex/ \
     --parent-resolutions "8,0" \
@@ -53,7 +53,7 @@ cng-datasets raster \
     --nodata 255
 
 # COG + H3 in one command
-cng-datasets raster \
+hexbuild raster \
     --input data.tif \
     --output-cog s3://bucket/data-cog.tif \
     --output-parquet s3://bucket/data/hex/ \
@@ -66,7 +66,7 @@ cng-datasets raster \
 The processor can automatically detect the optimal H3 resolution based on the raster's pixel resolution:
 
 ```python
-from cng_datasets.raster import detect_optimal_h3_resolution
+from hexbuild.raster import detect_optimal_h3_resolution
 
 # Get recommended H3 resolution
 h3_res = detect_optimal_h3_resolution("high-res-raster.tif")
@@ -104,10 +104,10 @@ A finer target only carries h8 if h8 is among the parent resolutions, and the ra
 one, whenever a joinable output matters (issue #182):
 
 ```bash
-cng-datasets raster --input chelsa-bio1.tif ... \
+hexbuild raster --input chelsa-bio1.tif ... \
     --resolution 8 --parent-resolutions "7,6,0"
 
-cng-datasets raster --input nlcd-2021.tif ... \
+hexbuild raster --input nlcd-2021.tif ... \
     --resolution 10 --parent-resolutions "9,8,0"
 ```
 
@@ -228,7 +228,7 @@ at different latitudes integrate correctly, and `SUM()` over the table is the gr
 boundary, and `--cutline-where` picks features from it:
 
 ```bash
-cng-datasets raster-workflow --dataset worldcover-2021/peru \
+hexbuild raster-workflow --dataset worldcover-2021/peru \
   --source-url s3://<bucket>/worldcover-2021.tif \
   --cutline s3://<bucket>/country-boundaries.parquet --cutline-where "iso3 = 'PER'" \
   --nodata 0 --hex-resampling mode ...
@@ -271,7 +271,7 @@ Every COG carries its band statistics inside the file (`STATISTICS_MINIMUM`, `_M
 When `raster-workflow` writes the COG, a `render` step after the hex step draws each one and writes `s3://<bucket>/<dataset>.render.json`, plus `<cog stem>.thumbnail.png` beside each COG:
 
 ```json
-{"bucket": "public-lc", "generator": "cng-datasets x.y.z", "created": "...",
+{"bucket": "public-lc", "generator": "hexbuild x.y.z", "created": "...",
  "renders": {"lc/nlcd-2001-cog.tif": {"colormap_name": "viridis", "rescale": [[0.4, 95.0]],
                                       "nodata": 255, "thumbnail": "lc/nlcd-2001-cog.thumbnail.png"}}}
 ```
@@ -285,7 +285,7 @@ Each entry holds STAC render-extension fields. The STAC author adds `title` and 
 The automatic render is a default, not the answer. Diverging data needs a symmetric range and a diverging map, a categorical raster without a color table needs a class map, and log-scaled data needs a transform. Rerun the command with overrides:
 
 ```bash
-cng-datasets cog-render s3://<bucket>/<dataset>-cog.tif --output s3://<bucket>/<dataset>.render.json \
+hexbuild cog-render s3://<bucket>/<dataset>-cog.tif --output s3://<bucket>/<dataset>.render.json \
   --colormap rdbu_r --rescale -5,5          # or --colormap-json '{"1": "#1b9e77", "2": "#d95f02"}'
 ```
 
@@ -388,7 +388,7 @@ nothing, each first pulling a multi-GB COG.
 Pass the cells the source covers:
 
 ```bash
-cng-datasets raster-workflow \
+hexbuild raster-workflow \
   --dataset landfire-2024-cbd \
   --source-url s3://public-landfire/landfire-2024-cbd/landfire-2024-cbd-cog.tif \
   --bucket public-landfire --namespace geo-workflows \
@@ -403,14 +403,14 @@ completions: 6
 ...
 H0S=(12 14 20 50 71 78)
 H0=${H0S[$JOB_COMPLETION_INDEX]}
-cng-datasets raster ... --h0-index ${H0} ...
+hexbuild raster ... --h0-index ${H0} ...
 ```
 
 The list is sorted and de-duplicated, so a completion index maps to the same cell across
 regenerations. Values outside 0-121 are rejected, and a subset naming all 122 is the default
 fan-out. Omit the flag for a global source.
 
-The restriction also applies to a **serial** run — `cng-datasets raster` with neither
+The restriction also applies to a **serial** run — `hexbuild raster` with neither
 `--h0-index` nor `--chunk-index`, which processes the regions in one process. It used to
 apply only to the chunked fan-out, so on the serial path the flag was parsed, validated,
 echoed and then ignored, and the run worked through the whole grid anyway
@@ -441,7 +441,7 @@ If your list came from the H3 library — which is the obvious way to compute wh
 raster covers — pass it to `--h0-cells` instead and it is converted for you:
 
 ```bash
-cng-datasets raster-workflow ... --h0-cells "9,19,20,21,34,36"
+hexbuild raster-workflow ... --h0-cells "9,19,20,21,34,36"
 # ✓ H3 base cells [9, 19, 20, 21, 34, 36] → h0 grid positions [12, 14, 20, 50, 71, 78]
 ```
 
@@ -554,11 +554,11 @@ environment-dependent rather than code-dependent: a GDAL without
 
 ## Kubernetes Processing
 
-`cng-datasets raster-workflow` generates the whole pipeline: setup-bucket, the COG step,
+`hexbuild raster-workflow` generates the whole pipeline: setup-bucket, the COG step,
 the hex fan-out, repartition, and a merge step when chunks are smaller than an h0 cell.
 
 ```bash
-cng-datasets raster-workflow \
+hexbuild raster-workflow \
   --dataset wetlands \
   --source-url https://example.com/wetlands.tif \
   --bucket public-wetlands \
@@ -620,12 +620,12 @@ the same shape. With `--years` each year is its own fan-out and gets
 `<dataset>.year=<year>.usage.json`.
 
 On Armada, a preempted job is not rescheduled and converted jobs carry no retry budget.
-`cng-datasets gapfill` reads the markers on S3 and writes an Armada job set that re-runs
+`hexbuild gapfill` reads the markers on S3 and writes an Armada job set that re-runs
 exactly the missing chunks, as many to a job as the hex step ran (`--chunks-per-job`
 overrides). It exits 0 when nothing is missing and 1 when it wrote a job set:
 
 ```bash
-cng-datasets gapfill \
+hexbuild gapfill \
   --chunks-dir s3://public-wetlands/wetlands/hex-chunks \
   --expect-chunks 5978 \
   --hex-manifest wetlands/k8s/wetlands-hex.yaml \
@@ -640,7 +640,7 @@ Hansen tree-cover loss, is built as one collection rather than one dataset per
 year (issue #172). Give the years and put a `{year}` placeholder in the source URL:
 
 ```bash
-cng-datasets raster-workflow \
+hexbuild raster-workflow \
   --dataset land-cover/nlcd --bucket public-land-cover \
   --source-url 's3://public-land-cover/raw/Annual_NLCD_LndCov_{year}_CU_C1V2.tif' \
   --years 1985,1990,1994,1996,1998,2000,2005,2010,2015-2025 \

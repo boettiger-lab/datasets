@@ -8,7 +8,7 @@ import sys
 import duckdb
 import pytest
 
-from cng_datasets.vector.style import (
+from hexbuild.vector.style import (
     CATEGORICAL,
     NO_DATA,
     OTHER,
@@ -172,15 +172,15 @@ class TestRefusals:
 
 
 def test_cli(data, monkeypatch, capsys):
-    from cng_datasets import cli
+    from hexbuild import cli
     out = data["dir"] / "styles" / "parcels-zone.json"
     out.parent.mkdir(exist_ok=True)
-    monkeypatch.setattr(sys, "argv", ["cng-datasets", "style", data["pmtiles"], "--parquet", data["parquet"],
+    monkeypatch.setattr(sys, "argv", ["hexbuild", "style", data["pmtiles"], "--parquet", data["parquet"],
                                       "--column", "zone", "--kind", "categorical", "--output", str(out)])
     cli.main()
     sty = json.loads(out.read_text())
     assert sty["sources"]["data"]["url"] == "pmtiles://../parcels.pmtiles"
-    monkeypatch.setattr(sys, "argv", ["cng-datasets", "style-profile", data["pmtiles"]])
+    monkeypatch.setattr(sys, "argv", ["hexbuild", "style-profile", data["pmtiles"]])
     capsys.readouterr()
     cli.main()
     assert json.loads(capsys.readouterr().out)["layers"][0]["layer"] == "parcels"

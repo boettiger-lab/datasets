@@ -17,9 +17,9 @@ import duckdb
 from ..duckdb_memory import to_duckdb_memory_limit
 from ..provenance import kv_metadata_sql
 from osgeo import gdal, osr
-from cng_datasets.hex_checks import assert_h3_columns_unsigned
-from cng_datasets.storage.s3 import configure_s3_credentials
-from cng_datasets.h3_chunks import (  # shared with mdim (#181)
+from hexbuild.hex_checks import assert_h3_columns_unsigned
+from hexbuild.storage.s3 import configure_s3_credentials
+from hexbuild.h3_chunks import (  # shared with mdim (#181)
     DEFAULT_H0_GRID_PATH,
     H3_PROTRUSION_MARGIN as _H3_PROTRUSION_MARGIN,
     cell_footprint as _cell_footprint,
@@ -832,7 +832,7 @@ def _retry_transient_reads(call, max_attempts: int = 6):
 
 
 # Pruning a chunk uses a looser multiple of H3_PROTRUSION_MARGIN (now in
-# cng_datasets/h3_chunks.py, which explains both): a false positive there
+# hexbuild/h3_chunks.py, which explains both): a false positive there
 # costs one pod that exits in seconds, so generosity is nearly free.
 _H3_PRUNE_MARGIN_FACTOR = 2.0
 
@@ -1095,7 +1095,7 @@ def _configure_proj():
 
 
 # The reducers live in a GDAL-free module so the CLI can import them (#373).
-from cng_datasets.hex_reducers import VALID_HEX_REDUCERS  # noqa: E402,F401
+from hexbuild.hex_reducers import VALID_HEX_REDUCERS  # noqa: E402,F401
 
 # exactextract's area-weighted sum: value x pixel area in km2, the pixel's true
 # area on the sphere, so cells at different latitudes integrate correctly.
@@ -1653,7 +1653,7 @@ def _localize_input(input_path: str, cache_dir: str) -> str:
             # Convert s3://bucket/path → <remote>:bucket/path, the remote the
             # job's profile names (CNG_RCLONE_REMOTE, default nrp; #373).
             if input_path.startswith("s3://"):
-                from cng_datasets.storage.rclone import rclone_remote
+                from hexbuild.storage.rclone import rclone_remote
                 rclone_src = f"{rclone_remote()}:" + input_path[len("s3://"):]
             else:
                 rclone_src = input_path

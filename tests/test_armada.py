@@ -7,7 +7,7 @@ import yaml
 from pathlib import Path
 import pytest
 
-from cng_datasets.k8s.armada import (
+from hexbuild.k8s.armada import (
     k8s_job_to_armada,
     k8s_indexed_job_to_armada,
     convert_workflow_to_armada,
@@ -17,8 +17,8 @@ from cng_datasets.k8s.armada import (
     _extract_pod_spec,
     _replace_completion_index,
 )
-from cng_datasets.k8s import generate_dataset_workflow
-from cng_datasets.k8s.workflows import generate_raster_workflow
+from hexbuild.k8s import generate_dataset_workflow
+from hexbuild.k8s.workflows import generate_raster_workflow
 
 
 def _make_simple_job(name="test-job", namespace="biodiversity"):
@@ -66,7 +66,7 @@ def _make_indexed_job(name="hex-job", namespace="biodiversity", completions=5):
                     "containers": [{
                         "name": "hex-task",
                         "image": "ghcr.io/schmidtdse/hexbuild:latest",
-                        "command": ["bash", "-c", "cng-datasets vector --chunk-id ${JOB_COMPLETION_INDEX} --chunk-size 100"],
+                        "command": ["bash", "-c", "hexbuild vector --chunk-id ${JOB_COMPLETION_INDEX} --chunk-size 100"],
                         "resources": {
                             "requests": {"cpu": "4", "memory": "8Gi"},
                             "limits": {"cpu": "4", "memory": "8Gi"},
@@ -376,7 +376,7 @@ class TestConvertWorkflowToArmada:
         # independently of the fixture's actual size and of the chunk-sizing
         # policy (issue #144): 5000 features / 1000-per-chunk target -> 5 chunks.
         # Fixed chunks, since a planned hex Job (#124) carries an upper bound.
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
@@ -436,7 +436,7 @@ class TestConvertWorkflowToArmada:
         convert_workflow_to_armada must forward priority_class, otherwise the
         class cannot be chosen from the CLI at all (issue #183, finding 3).
         """
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
@@ -463,7 +463,7 @@ class TestConvertWorkflowToArmada:
 
     @pytest.mark.timeout(30)
     def test_default_priority_class_is_non_preemptible(self, monkeypatch):
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
@@ -588,7 +588,7 @@ class TestArmadaPodSizeCap:
     file is written, rather than failing at admission after submission (#183)."""
 
     def _raster(self, tmpdir, monkeypatch, **kwargs):
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
         generate_raster_workflow(
             dataset_name="capdemo", source_urls="https://example.com/x.tif",
@@ -624,7 +624,7 @@ class TestArmadaPodSizeCap:
     @pytest.mark.timeout(10)
     def test_k8s_backend_is_not_capped(self, monkeypatch):
         with tempfile.TemporaryDirectory() as tmpdir:
-            import cng_datasets.raster.cog as cog
+            import hexbuild.raster.cog as cog
             monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
             generate_raster_workflow(
                 dataset_name="capdemo", source_urls="https://example.com/x.tif",

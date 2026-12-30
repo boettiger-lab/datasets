@@ -30,7 +30,7 @@ This repo's workflows run in **`geo-workflows`**:
 kubectl -n geo-workflows get jobs
 ```
 
-Note the CLI has not caught up: `cng-datasets workflow` and `raster-workflow`
+Note the CLI has not caught up: `hexbuild workflow` and `raster-workflow`
 still default `--namespace` to `biodiversity`, so **pass it explicitly**.
 `biodiversity` is not dead — other services live there (llm-proxy and
 duckdb-mcp pods, and the pre-configured S3 secrets below) — it is just no
@@ -100,7 +100,7 @@ spec:
                     values: ["true"]
 ```
 
-Never make GPU avoidance `required`. `cng-datasets` writes these rules itself (`node_affinity: gpu-avoid`).
+Never make GPU avoidance `required`. `hexbuild` writes these rules itself (`node_affinity: gpu-avoid`).
 
 ## Minimal Job Example
 

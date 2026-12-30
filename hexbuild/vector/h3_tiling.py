@@ -10,8 +10,8 @@ from typing import Optional, List, Dict, Tuple
 import duckdb
 import math
 import os
-from cng_datasets.storage.s3 import configure_s3_credentials
-from cng_datasets.duckdb_memory import to_duckdb_memory_limit
+from hexbuild.storage.s3 import configure_s3_credentials
+from hexbuild.duckdb_memory import to_duckdb_memory_limit
 
 
 # Line geometries are polyfilled as the H3 cells they *intersect* (issue #239).
@@ -978,7 +978,7 @@ class H3VectorProcessor:
                 columns NULL in coarser tiers) plus a native_res column.
             read_credentials: Dict with AWS credentials for reading (key, secret, region, endpoint)
             write_credentials: Dict with AWS credentials for writing (key, secret, region, endpoint)
-            plan_url: Optional chunk plan from `cng-datasets vector-plan` (issue
+            plan_url: Optional chunk plan from `hexbuild vector-plan` (issue
                 #124). When set, chunk K is the plan's row range K rather than
                 rows [K * chunk_size, (K + 1) * chunk_size), and chunk_size is
                 not used to select rows.

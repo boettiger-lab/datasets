@@ -5,7 +5,7 @@
 Install from PyPI (Python 3.10 or later):
 
 ```bash
-pip install cng-datasets
+pip install hexbuild
 ```
 
 Or install from source:
@@ -58,7 +58,7 @@ docker run -it --rm -v $(pwd):/data ghcr.io/schmidtdse/hexbuild:latest bash
 
 # Or run a specific command
 docker run --rm -v $(pwd):/data ghcr.io/schmidtdse/hexbuild:latest \
-  cng-datasets raster --input /data/input.tif --output-cog /data/output.tif
+  hexbuild raster --input /data/input.tif --output-cog /data/output.tif
 ```
 
 The Docker image includes:
@@ -66,14 +66,14 @@ The Docker image includes:
 - DuckDB 2.0
 - All Python dependencies
 - AWS CLI and rclone for cloud storage
-- Pre-installed cng-datasets package
+- Pre-installed hexbuild package
 
 ## Verifying Installation
 
 Check that the package is installed correctly:
 
 ```bash
-cng-datasets --help
+hexbuild --help
 ```
 
 You should see the command-line interface help message.

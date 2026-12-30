@@ -24,10 +24,10 @@ from ..provenance import kv_metadata_sql
 import duckdb
 import yaml
 
-from cng_datasets.duckdb_memory import to_duckdb_memory_limit
-from cng_datasets.hex_checks import assert_h3_columns_unsigned
-from cng_datasets.storage.rclone import rclone_remote
-from cng_datasets.storage.s3 import configure_s3_credentials
+from hexbuild.duckdb_memory import to_duckdb_memory_limit
+from hexbuild.hex_checks import assert_h3_columns_unsigned
+from hexbuild.storage.rclone import rclone_remote
+from hexbuild.storage.s3 import configure_s3_credentials
 
 
 def _rclone_dest(output_dir: str) -> Optional[str]:
@@ -110,7 +110,7 @@ def _assert_all_chunks_ran(con, chunks_dir: str, expect_chunks: int) -> None:
             f"  Missing chunk indices: {shown}{more}\n"
             f"  Rerun exactly those, then merge again — re-running a chunk is "
             f"idempotent, so a partial rerun is safe.\n"
-            f"  `cng-datasets gapfill` emits a job set for precisely these indices. "
+            f"  `hexbuild gapfill` emits a job set for precisely these indices. "
             f"On the Armada backend a failed job stays failed (no retry budget "
             f"survives conversion), so this is a normal pipeline stage rather than "
             f"an exception."
@@ -250,7 +250,7 @@ def write_usage_sidecar(summary: Optional[dict], usage_out: str,
     import json
     from datetime import datetime, timezone
 
-    from cng_datasets import __version__
+    from hexbuild import __version__
 
     if not summary:
         return None
@@ -264,7 +264,7 @@ def write_usage_sidecar(summary: Optional[dict], usage_out: str,
     }
     body = json.dumps(doc, indent=2) + "\n"
     if usage_out.startswith("s3://"):
-        from cng_datasets.storage.checksums import _split_s3, s3_client
+        from hexbuild.storage.checksums import _split_s3, s3_client
         bucket, key = _split_s3(usage_out)
         s3_client().put_object(Bucket=bucket, Key=key, Body=body.encode(),
                                ContentType="application/json")
@@ -482,7 +482,7 @@ def generate_gapfill(
     Returns:
         The chunk indices the job set re-runs; empty when nothing is missing.
     """
-    from cng_datasets.k8s.armada import k8s_indexed_job_to_armada, save_armada_yaml
+    from hexbuild.k8s.armada import k8s_indexed_job_to_armada, save_armada_yaml
 
     missing = find_missing_chunks(chunks_dir, expect_chunks)
     if not missing:

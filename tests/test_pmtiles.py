@@ -8,7 +8,7 @@ import os
 
 import pytest
 
-from cng_datasets.vector.pmtiles import (
+from hexbuild.vector.pmtiles import (
     read_pmtiles_metadata,
     pmtiles_vector_layers,
     pmtiles_table_columns,

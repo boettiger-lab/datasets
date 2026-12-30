@@ -16,10 +16,10 @@ import duckdb
 import pytest
 import yaml
 
-import cng_datasets.k8s.armada as armada
-import cng_datasets.k8s.workflows as wf
-from cng_datasets.k8s import generate_dataset_workflow
-from cng_datasets.k8s.armada import armada_hex_from_plan, write_indexed_batches
+import hexbuild.k8s.armada as armada
+import hexbuild.k8s.workflows as wf
+from hexbuild.k8s import generate_dataset_workflow
+from hexbuild.k8s.armada import armada_hex_from_plan, write_indexed_batches
 
 FIXTURE_URL = "https://s3-west.nrp-nautilus.io/public-test/fixtures/test-fixture.gpkg"
 
@@ -107,7 +107,7 @@ class TestVectorOnArmada:
         plan_cmd = _load(tmp_path / "regrid-plan.yaml")["spec"]["template"]["spec"][
             "containers"][0]["command"][-1]
         assert "--max-chunks 12868224" in plan_cmd
-        assert f"cng-datasets armada-hex {tmp_path}/armada-regrid-hex.json" in printed
+        assert f"hexbuild armada-hex {tmp_path}/armada-regrid-hex.json" in printed
         # The deferred step sits between plan and repartition in the run order.
         order = printed[printed.index("To run"):]
         assert order.index("armada-regrid-plan.yaml") < order.index("armada-hex") \
@@ -154,8 +154,8 @@ class TestArmadaHexFromPlan:
             armada_hex_from_plan(str(spec), chunks=5001)
 
     def test_cli(self, spec, monkeypatch, capsys):
-        from cng_datasets import cli
-        monkeypatch.setattr(sys, "argv", ["cng-datasets", "armada-hex", str(spec),
+        from hexbuild import cli
+        monkeypatch.setattr(sys, "argv", ["hexbuild", "armada-hex", str(spec),
                                           "--chunks", "3"])
         cli.main()
         assert "armadactl submit" in capsys.readouterr().out
@@ -171,7 +171,7 @@ def test_plan_chunk_count_reads_a_parquet(tmp_path, monkeypatch):
 
 @pytest.mark.timeout(60)
 def test_raster_submit_order_lists_only_existing_files(tmp_path, monkeypatch, capsys):
-    import cng_datasets.raster.cog as cog
+    import hexbuild.raster.cog as cog
     monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
     profile = tmp_path / "p.yaml"
     profile.write_text("public_bucket: false\n")

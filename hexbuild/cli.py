@@ -1,5 +1,5 @@
 """
-Command-line interface for cng-datasets toolkit.
+Command-line interface for hexbuild toolkit.
 """
 
 import argparse
@@ -7,7 +7,7 @@ import json
 import shlex
 import sys
 
-from cng_datasets.hex_reducers import VALID_HEX_REDUCERS
+from hexbuild.hex_reducers import VALID_HEX_REDUCERS
 
 # Repeated on every flag that takes h0 grid positions. The two numberings both
 # run 0-121, so a base-cell list passed as positions is always in range and
@@ -37,7 +37,7 @@ def _resolve_h0_subset(args):
     if subset:
         return [int(x.strip()) for x in subset.split(",") if x.strip()]
     if cells:
-        from cng_datasets.raster.cog import h0_positions_for_base_cells
+        from hexbuild.raster.cog import h0_positions_for_base_cells
         base_cells = [int(x.strip()) for x in cells.split(",") if x.strip()]
         positions = h0_positions_for_base_cells(base_cells)
         print(f"✓ H3 base cells {base_cells} → h0 grid positions {positions}")
@@ -206,7 +206,7 @@ def main():
                                     "descendants, cutting peak memory ~7x per level, since RAM "
                                     "tracks the largest chunk's cell count (#173). Sub-chunks are "
                                     "written as part-{cell}.parquet and must be consolidated by "
-                                    "`cng-datasets merge-chunks`.")
+                                    "`hexbuild merge-chunks`.")
     raster_parser.add_argument("--chunk-index", type=int, default=None, metavar="K",
                                help="Which chunk to process. At --chunk-resolution 0 this is "
                                     "exactly --h0-index; give one or the other.")
@@ -854,7 +854,7 @@ def _rollup_spec(args):
 def _dispatch(args):
     # Recorded in a generated workflow's configmap, so the build can be
     # regenerated exactly as it was asked for (#373).
-    generation_command = shlex.join(["cng-datasets", *sys.argv[1:]])
+    generation_command = shlex.join(["hexbuild", *sys.argv[1:]])
     if args.command == "vector":
         from .vector import process_vector_chunks
         from .vector.h3_tiling import parse_resolution_by_area

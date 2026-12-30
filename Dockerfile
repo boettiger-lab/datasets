@@ -41,7 +41,9 @@ ENV UV_LINK_MODE=copy
 # Copy package files
 COPY pyproject.toml .
 COPY README.md .
-COPY cng_datasets/ ./cng_datasets/
+COPY hexbuild/ ./hexbuild/
+# The old command and module names, cng-datasets and cng_datasets (#427)
+COPY compat/ ./compat/
 
 # Create virtual environment with access to system packages (for GDAL)
 RUN uv venv /opt/venv --system-site-packages
@@ -67,7 +69,7 @@ RUN echo "numpy==$(/usr/bin/python3 -c 'import numpy; print(numpy.__version__)')
     && uv pip install --build-constraint /tmp/build-constraints.txt \
     --no-binary rasterio --no-binary pyogrio --no-binary pyproj \
     --no-binary shapely --no-binary exactextract \
-    -e ".[raster]" pytest pytest-timeout pytest-mock
+    -e ".[raster]" -e ./compat pytest pytest-timeout pytest-mock
 
 # Fail the build if any binding carries a GDAL or GEOS other than the system one.
 RUN python3 - <<'EOF'
@@ -144,4 +146,4 @@ RUN python3 -c "import duckdb; con = duckdb.connect(); con.execute('INSTALL http
 ENV PYTHONUNBUFFERED=1
 
 # Default command
-CMD ["cng-datasets", "--help"]
+CMD ["hexbuild", "--help"]

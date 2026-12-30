@@ -1,13 +1,13 @@
 # Multidimensional (cube) processing
 
-`cng-datasets mdim` hexes a **(time, lat, lon) cube** into H3 partitions, with
+`hexbuild mdim` hexes a **(time, lat, lon) cube** into H3 partitions, with
 no per-slice COGs. The source can be zarr, netCDF, or anything else GDAL's
 multidimensional API opens, and a series split across files (one netCDF per
 year) can be passed as several `--input`s in time order. Non-spatial axes stay
 as columns; they are never fanned out into jobs.
 
 ```bash
-cng-datasets mdim \
+hexbuild mdim \
   --input 'ZARR:"/vsicurl/https://cadcat.s3.us-west-2.amazonaws.com/loca2/ucsd/gfdl-esm4/ssp370/r1i1p1f1/day/tasmax/d03"' \
   --variable tasmax \
   --output-parquet s3://bucket/loca2/hex/ \
@@ -27,7 +27,7 @@ one column per `--variable`.
 are h0 cells at the default `chunk_resolution=0`, and `chunk_cells()` lists them.
 
 ```python
-from cng_datasets.mdim import MdimProcessor
+from hexbuild.mdim import MdimProcessor
 
 proc = MdimProcessor(
     inputs=['ZARR:"/vsicurl/https://cadcat.s3.us-west-2.amazonaws.com/loca2/ucsd/gfdl-esm4/ssp370/r1i1p1f1/day/tasmax/d03"'],
@@ -67,7 +67,7 @@ How pixels are put into cells depends on their size relative to the cells:
 
 Neither placement is area-weighted, so `--hex-resampling` is `mean`, `min` or
 `max`, and **`sum` is refused**. Extensive or density variables should still go
-through a 2-D COG and `cng-datasets raster` (`exact-extract`).
+through a 2-D COG and `hexbuild raster` (`exact-extract`).
 
 ## Missing values
 
@@ -95,12 +95,12 @@ and `360_day`.
 
 ## Fan-out on the cluster
 
-`cng-datasets mdim-workflow` generates the same pipeline shape as
+`hexbuild mdim-workflow` generates the same pipeline shape as
 `raster-workflow`: setup-bucket → hex (one `mdim` pod per chunk) → merge (when
 `--chunk-resolution` > 0). The orchestrator stops as soon as a step fails.
 
 ```bash
-cng-datasets mdim-workflow --dataset climate/nex-gddp-tas \
+hexbuild mdim-workflow --dataset climate/nex-gddp-tas \
   $(for y in $(seq 2015 2100); do echo --input /vsicurl/https://nex-gddp-cmip6.s3.us-west-2.amazonaws.com/NEX-GDDP-CMIP6/ACCESS-CM2/ssp245/r1i1p1f1/tas/tas_day_ACCESS-CM2_ssp245_r1i1p1f1_gn_${y}_v2.0.nc; done) \
   --variable tas --bucket public-climate --h3-resolution 5 --time-agg year \
   --h0-cells 9,19,20,21,34,36 --output-dir catalog/climate/k8s/nex-gddp-tas

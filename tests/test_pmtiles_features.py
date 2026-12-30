@@ -13,8 +13,8 @@ import duckdb
 import pytest
 import yaml
 
-from cng_datasets.k8s import generate_dataset_workflow
-from cng_datasets.vector.pmtiles_features import (
+from hexbuild.k8s import generate_dataset_workflow
+from hexbuild.vector.pmtiles_features import (
     check_features,
     pmtiles_feature_ids,
     tile_feature_ids,
@@ -157,10 +157,10 @@ class TestArchive:
 
     def test_the_cli_exits_non_zero(self, tmp_path):
         pm, parquet = _fixture(tmp_path, drop_ids={205})
-        r = subprocess.run(["cng-datasets", "pmtiles-features", str(pm), "--parquet", str(parquet),
+        r = subprocess.run(["hexbuild", "pmtiles-features", str(pm), "--parquet", str(parquet),
                             "--enforce-zoom", "14", "--workers", "1"], capture_output=True, text=True)
         assert r.returncode != 0 and "z14" in r.stderr
-        r = subprocess.run(["cng-datasets", "pmtiles-features", str(pm), "--parquet", str(parquet),
+        r = subprocess.run(["hexbuild", "pmtiles-features", str(pm), "--parquet", str(parquet),
                             "--enforce-zoom", "14", "--min-area-m2", "1e9", "--workers", "1"],
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
@@ -170,7 +170,7 @@ class TestArchive:
 
 @pytest.fixture
 def offline(monkeypatch):
-    import cng_datasets.k8s.workflows as wf
+    import hexbuild.k8s.workflows as wf
     monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
     monkeypatch.setattr(wf, "_detect_geometry_type", lambda *a, **k: "polygon")
 
@@ -196,7 +196,7 @@ class TestWorkflow:
         _generate(tmp_path, pmtiles_chunks=4, pmtiles_min_zoom=13, pmtiles_max_zoom=16,
                   pmtiles_no_drop=True)
         merge = _script(tmp_path / "parcels-ca-pmtiles-merge.yaml")
-        line = next(ln for ln in merge.splitlines() if ln.startswith("cng-datasets pmtiles-features"))
+        line = next(ln for ln in merge.splitlines() if ln.startswith("hexbuild pmtiles-features"))
         assert "--parquet s3://b/parcels/ca.parquet" in line
         assert "--zoom 13 --zoom 16 --enforce-zoom 16" in line
         # Checked before the archive is uploaded.
@@ -205,7 +205,7 @@ class TestWorkflow:
     def test_single_pod_report_with_a_threshold(self, tmp_path):
         _generate(tmp_path, pmtiles_feature_check="report", pmtiles_min_area_m2=2.5)
         s = _script(tmp_path / "parcels-ca-pmtiles.yaml")
-        line = next(ln for ln in s.splitlines() if ln.startswith("cng-datasets pmtiles-features"))
+        line = next(ln for ln in s.splitlines() if ln.startswith("hexbuild pmtiles-features"))
         assert "--zoom 0 --zoom 13 --min-area-m2 2.5" in line and "--enforce-zoom" not in line
         assert s.index("pmtiles-features") < s.index("rclone copy")
 

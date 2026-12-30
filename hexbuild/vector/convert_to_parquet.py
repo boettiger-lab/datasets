@@ -361,7 +361,7 @@ def _store_s3_url(url: str) -> Optional[str]:
     """``s3://bucket/key`` for a path-style ``http(s)://`` URL on this job's
     own store (its public or internal endpoint), or None for any other URL.
 
-    ``cng-datasets workflow`` writes a source as its public https address, but
+    ``hexbuild workflow`` writes a source as its public https address, but
     a .gdb directory can only be copied with rclone, which reads ``s3://``
     through the job's remote (#389).
     """
@@ -2381,19 +2381,19 @@ def main():
         epilog="""
 Examples:
   # Convert local shapefile
-  cng-convert-to-parquet input.shp output.parquet
+  hexbuild-convert-to-parquet input.shp output.parquet
 
   # Convert from S3 to S3
-  cng-convert-to-parquet s3://bucket/input.shp s3://bucket/output.parquet
+  hexbuild-convert-to-parquet s3://bucket/input.shp s3://bucket/output.parquet
 
   # Convert with custom compression
-  cng-convert-to-parquet input.shp output.parquet --compression GZIP --compression-level 9
+  hexbuild-convert-to-parquet input.shp output.parquet --compression GZIP --compression-level 9
 
   # Convert and specify ID column
-  cng-convert-to-parquet input.shp output.parquet --id-column objectid
+  hexbuild-convert-to-parquet input.shp output.parquet --id-column objectid
 
   # Convert a GDB layer, trimming whitespace from string attributes
-  cng-convert-to-parquet WDPA.gdb wdpa.parquet --layer WDPA_poly --trim-strings
+  hexbuild-convert-to-parquet WDPA.gdb wdpa.parquet --layer WDPA_poly --trim-strings
         """
     )
 

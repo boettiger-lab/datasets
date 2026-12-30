@@ -14,11 +14,11 @@ from unittest.mock import MagicMock
 import pytest
 import yaml
 
-import cng_datasets.k8s.workflows as wf
-from cng_datasets.k8s import ClusterConfig, generate_dataset_workflow
-from cng_datasets.k8s.armada import _warn_dropped_retry_settings
-from cng_datasets.storage.rclone import rclone_remote
-from cng_datasets.vector import convert_to_parquet as ctp
+import hexbuild.k8s.workflows as wf
+from hexbuild.k8s import ClusterConfig, generate_dataset_workflow
+from hexbuild.k8s.armada import _warn_dropped_retry_settings
+from hexbuild.storage.rclone import rclone_remote
+from hexbuild.vector import convert_to_parquet as ctp
 
 FIXTURE_URL = "https://s3-west.nrp-nautilus.io/public-test/fixtures/test-fixture.gpkg"
 S3_ENV = ("AWS_S3_ENDPOINT", "AWS_PUBLIC_ENDPOINT", "AWS_ACCESS_KEY_ID",
@@ -108,7 +108,7 @@ class TestRcloneRemote:
         assert run.call_args[0][0][3] == "office:bucket/x.parquet"
 
     def test_raster_merge_uses_profile_remote(self, clean_s3_env):
-        from cng_datasets.raster.merge import _rclone_dest
+        from hexbuild.raster.merge import _rclone_dest
         clean_s3_env.setenv("CNG_RCLONE_REMOTE", "office")
         assert _rclone_dest("s3://bucket/a/hex/") == "office:bucket/a/hex"
 
@@ -128,16 +128,16 @@ class TestPmtilesReadsSigned:
 class TestGenerationCommand:
     @pytest.mark.timeout(10)
     def test_configmap_records_given_command(self, tmp_path):
-        cmd = "cng-datasets workflow --dataset gc --profile p.yaml --backend armada --layer L"
+        cmd = "hexbuild workflow --dataset gc --profile p.yaml --backend armada --layer L"
         generate_dataset_workflow(dataset_name="gc", source_url=FIXTURE_URL, bucket="b",
                                   output_dir=str(tmp_path), generation_command=cmd)
         assert f"# Generation command: {cmd}\n" in (tmp_path / "configmap.yaml").read_text()
 
     @pytest.mark.timeout(10)
     def test_cli_records_full_argv(self, tmp_path, monkeypatch):
-        from cng_datasets import cli
+        from hexbuild import cli
         out = tmp_path / "out"
-        argv = ["cng-datasets", "workflow", "--dataset", "gc",
+        argv = ["hexbuild", "workflow", "--dataset", "gc",
                 "--source-url", FIXTURE_URL, "--bucket", "b",
                 "--expect-features", "5", "--max-completions", "50",
                 "--hex-memory", "16Gi", "--output-dir", str(out)]
@@ -252,11 +252,11 @@ def test_workflow_generation_needs_no_gdal(tmp_path):
     script = f"""
 import sys
 sys.modules["osgeo"] = None  # any `import osgeo` now raises ImportError
-sys.argv = ["cng-datasets", "workflow", "--dataset", "nogdal",
+sys.argv = ["hexbuild", "workflow", "--dataset", "nogdal",
             "--source-url", "s3://private-b/src.gdb", "--layer", "L",
             "--bucket", "private-b", "--h3-resolution", "10",
             "--expect-features", "1000", "--output-dir", {str(tmp_path)!r}]
-from cng_datasets.cli import main
+from hexbuild.cli import main
 main()
 """
     # ogrinfo is not needed either: with it missing or failing, the count falls
@@ -300,9 +300,9 @@ class TestPrivateBucket:
 
     @pytest.mark.timeout(60)
     def test_raster_private_bucket(self, tmp_path, monkeypatch):
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
-        from cng_datasets.k8s.workflows import generate_raster_workflow
+        from hexbuild.k8s.workflows import generate_raster_workflow
         generate_raster_workflow(dataset_name="rpriv", source_urls="https://example.com/x.tif",
                                  bucket="b", output_dir=str(tmp_path / "out"),
                                  profile=_profile(tmp_path, public_bucket="false"))

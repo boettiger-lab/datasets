@@ -1,1 +1,1 @@
-"""Test suite for cng_datasets package."""
+"""Test suite for hexbuild package."""

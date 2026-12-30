@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+# The old name of hexbuild (#427). It holds only the aliases, so it needs a new
+# release when this directory changes, not with each hexbuild release.
+#
+# It is separate from hexbuild on purpose. If hexbuild shipped cng_datasets/
+# itself, `pip install -U cng-datasets` would install hexbuild and then delete
+# those files while removing the old cng-datasets, which owned the same paths.
+[project]
+name = "cng-datasets"
+version = "0.23.0"
+description = "Renamed to hexbuild. Installs hexbuild and keeps the old command and module names."
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "Apache-2.0"}
+authors = [
+    {name = "Boettiger Lab", email = "cboettig@berkeley.edu"}
+]
+dependencies = ["hexbuild"]
+
+[project.optional-dependencies]
+raster = ["hexbuild[raster]"]
+
+[project.urls]
+Homepage = "https://github.com/SchmidtDSE/hexbuild"
+Repository = "https://github.com/SchmidtDSE/hexbuild"
+
+[project.scripts]
+cng-datasets = "hexbuild.cli:main"
+cng-convert-to-parquet = "hexbuild.vector.convert_to_parquet:main"
+
+[tool.setuptools]
+packages = ["cng_datasets"]
