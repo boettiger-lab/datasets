@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Vector hex fills features written with longitudes past ±180** (#372). A line or polygon that crosses 180 is sometimes stored with continuous longitudes (179.7 then 180.3), as IBTrACS v04r01 storm segments are, and a 0..360 source puts whole features east of 180. H3 filled only the part inside −180..180: a segment crossing 180 got 72 of its 139 res-8 cells, and a feature wholly east of 180 got 1 cell. Each chunk now cuts such a feature at 180 and moves each piece beyond it by a multiple of 360, so it is filled like the same feature written in range, in both `centre` and `overlap` polyfill. Features inside −180..180 are unchanged.
+
 ## [0.22.11] - 2026-12-30
 
 ### Fixed
