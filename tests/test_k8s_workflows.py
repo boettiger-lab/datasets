@@ -7,8 +7,8 @@ import yaml
 from pathlib import Path
 import pytest
 
-from cng_datasets.k8s import generate_dataset_workflow, K8sJobManager, load_profile, cluster_config_from_args, ClusterConfig
-from cng_datasets.k8s.workflows import generate_raster_workflow
+from hexbuild.k8s import generate_dataset_workflow, K8sJobManager, load_profile, cluster_config_from_args, ClusterConfig
+from hexbuild.k8s.workflows import generate_raster_workflow
 
 
 class TestK8sJobManager:
@@ -141,7 +141,7 @@ class TestWorkflowGeneration:
     def test_convert_command_quotes_source_url(self):
         """Source URLs with '&' query strings must be quoted so bash -c does
         not split the command on job-control operators. Regression for #147."""
-        from cng_datasets.k8s.workflows import _generate_convert_job
+        from hexbuild.k8s.workflows import _generate_convert_job
 
         url = "https://example.com/data?format=shp&a=1&b=2"
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -361,7 +361,7 @@ class TestWorkflowGeneration:
     def test_pmtiles_threads_follow_pod_quota_capped_at_128(self, monkeypatch, quota, expected):
         """Threads come from the cgroup quota, not the node's cores, and stay <= 128 (#273)."""
         import re
-        from cng_datasets.raster import cog
+        from hexbuild.raster import cog
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
                 dataset_name="test-ds",
@@ -421,7 +421,7 @@ class TestWorkflowGeneration:
     @pytest.mark.timeout(5)
     def test_pmtiles_max_zoom_derived_from_h3_resolution(self):
         """PMTiles max zoom defaults to h3_resolution+3; --extend-zooms removed (#133)."""
-        from cng_datasets.k8s.workflows import _pmtiles_max_zoom
+        from hexbuild.k8s.workflows import _pmtiles_max_zoom
         assert _pmtiles_max_zoom(10, None) == 13
         assert _pmtiles_max_zoom(9, None) == 12
         assert _pmtiles_max_zoom(8, None) == 11
@@ -556,7 +556,7 @@ class TestCalculateChunking:
 
     def test_small_dataset_uses_few_chunks(self):
         """5,697 features -> 6 chunks of 1000, not ~200 tiny pods (the #144 repro)."""
-        from cng_datasets.k8s.workflows import _calculate_chunking
+        from hexbuild.k8s.workflows import _calculate_chunking
         chunk_size, completions, parallelism = _calculate_chunking(5697, max_completions=200)
         assert chunk_size == 1000
         assert completions == 6
@@ -564,12 +564,12 @@ class TestCalculateChunking:
 
     def test_tiny_dataset_is_single_chunk(self):
         """A handful of features -> one pod, not one pod per feature."""
-        from cng_datasets.k8s.workflows import _calculate_chunking
+        from hexbuild.k8s.workflows import _calculate_chunking
         assert _calculate_chunking(5, max_completions=200) == (1000, 1, 1)
 
     def test_large_dataset_caps_at_max_completions(self):
         """Beyond max_completions*target, chunk_size grows to cap completions."""
-        from cng_datasets.k8s.workflows import _calculate_chunking
+        from hexbuild.k8s.workflows import _calculate_chunking
         # 711,583 features: target-1000 would need 712 > 200 chunks, so chunk_size
         # grows to ceil(711583/200)=3558, completions caps at 200.
         chunk_size, completions, parallelism = _calculate_chunking(711583, max_completions=200)
@@ -581,7 +581,7 @@ class TestCalculateChunking:
 
     def test_boundary_at_target_times_max_completions(self):
         """Exactly max_completions*target features stays at the target chunk size."""
-        from cng_datasets.k8s.workflows import _calculate_chunking
+        from hexbuild.k8s.workflows import _calculate_chunking
         assert _calculate_chunking(200000, max_completions=200) == (1000, 200, 50)
         # One more feature tips chunk_size up so completions stays <= max.
         chunk_size, completions, _ = _calculate_chunking(200001, max_completions=200)
@@ -590,7 +590,7 @@ class TestCalculateChunking:
 
     def test_covers_all_features_across_scales(self):
         """completions*chunk_size must always cover the dataset (no silent drop)."""
-        from cng_datasets.k8s.workflows import _calculate_chunking
+        from hexbuild.k8s.workflows import _calculate_chunking
         for n in (1, 5, 999, 1000, 1001, 5697, 199999, 200000, 200001, 1_000_000):
             chunk_size, completions, parallelism = _calculate_chunking(n, max_completions=200)
             assert completions >= 1
@@ -605,7 +605,7 @@ class TestChunkSizeOverride:
     ECOREGIONS = 847  # the issue's source; production runs it at 5 per chunk
 
     def _generate(self, mocker, tmpdir, features, **kwargs):
-        mocker.patch('cng_datasets.k8s.workflows._count_source_features',
+        mocker.patch('hexbuild.k8s.workflows._count_source_features',
                      return_value=features)
         generate_dataset_workflow(
             dataset_name="ecoregion",
@@ -623,7 +623,7 @@ class TestChunkSizeOverride:
         return str(job["spec"]["template"]["spec"]["containers"][0])
 
     def test_target_is_honoured_below_the_default(self):
-        from cng_datasets.k8s.workflows import _calculate_chunking
+        from hexbuild.k8s.workflows import _calculate_chunking
         assert _calculate_chunking(847, max_completions=200,
                                    target_chunk_size=5) == (5, 170, 50)
 
@@ -669,7 +669,7 @@ class TestChunkSizeOverride:
 
     @pytest.mark.timeout(10)
     def test_nonpositive_size_is_refused_before_counting(self, mocker):
-        count = mocker.patch('cng_datasets.k8s.workflows._count_source_features')
+        count = mocker.patch('hexbuild.k8s.workflows._count_source_features')
         with tempfile.TemporaryDirectory() as tmpdir:
             with pytest.raises(ValueError, match="chunk_size"):
                 generate_dataset_workflow(
@@ -684,7 +684,7 @@ class TestPlannedHexWorkflow:
     """Issue #124: by default a plan step sizes hex chunks by estimated cells."""
 
     def _generate(self, mocker, tmpdir, features=847, **kwargs):
-        mocker.patch('cng_datasets.k8s.workflows._count_source_features',
+        mocker.patch('hexbuild.k8s.workflows._count_source_features',
                      return_value=features)
         generate_dataset_workflow(
             dataset_name="eco/regions",
@@ -706,7 +706,7 @@ class TestPlannedHexWorkflow:
             hex_job = yaml.safe_load(files["hex"].read_text())
         container = plan["spec"]["template"]["spec"]["containers"][0]
         cmd = container["command"][-1]
-        assert "cng-datasets vector-plan --input s3://test-bucket/eco/regions.parquet" in cmd
+        assert "hexbuild vector-plan --input s3://test-bucket/eco/regions.parquet" in cmd
         # Not under chunks/: repartition reads chunks/*.parquet as hex output.
         assert "--output s3://test-bucket/eco/regions/_hex_plan.parquet" in cmd
         assert "--resolution 8" in cmd and "--cells-per-chunk 2000000" in cmd
@@ -748,7 +748,7 @@ class TestPlannedHexWorkflow:
     @pytest.mark.timeout(10)
     def test_resolution_by_area_reaches_the_plan(self, mocker):
         with tempfile.TemporaryDirectory() as tmpdir:
-            mocker.patch('cng_datasets.k8s.workflows._count_source_features',
+            mocker.patch('hexbuild.k8s.workflows._count_source_features',
                          return_value=100)
             generate_dataset_workflow(
                 dataset_name="byarea", source_urls="https://example.com/x.gdb",
@@ -770,7 +770,7 @@ class TestSimplifyToleranceWiring:
     """Issue #132: --simplify-tolerance reaches the generated convert job command."""
 
     def test_convert_job_includes_simplify_flag(self, monkeypatch):
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
@@ -786,7 +786,7 @@ class TestSimplifyToleranceWiring:
             assert "--simplify-tolerance 0.0001" in cmd
 
     def test_convert_job_omits_flag_by_default(self, monkeypatch):
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
@@ -839,7 +839,7 @@ class TestEdgeCases:
     def test_multi_source_workflow(self, mocker):
         """Test generating workflow with multiple source URLs."""
         # Mock feature counting to avoid trying to access non-existent URLs
-        mocker.patch('cng_datasets.k8s.workflows._count_source_features', return_value=10000)
+        mocker.patch('hexbuild.k8s.workflows._count_source_features', return_value=10000)
         
         with tempfile.TemporaryDirectory() as tmpdir:
             # Test with list of URLs
@@ -876,7 +876,7 @@ class TestEdgeCases:
     def test_single_source_as_string(self, mocker):
         """Test that single source URL as string still works (backwards compatibility)."""
         # Mock feature counting to avoid trying to access non-existent URLs
-        mocker.patch('cng_datasets.k8s.workflows._count_source_features', return_value=5000)
+        mocker.patch('hexbuild.k8s.workflows._count_source_features', return_value=5000)
         
         with tempfile.TemporaryDirectory() as tmpdir:
             # Test with single string URL (not a list)
@@ -908,7 +908,7 @@ class TestEdgeCases:
         """A source that can't be counted is an error, not a made-up 200-way
         fan-out (issue #235), and nothing is written."""
         mocker.patch(
-            'cng_datasets.k8s.workflows._count_source_features',
+            'hexbuild.k8s.workflows._count_source_features',
             side_effect=Exception("ogrinfo returned non-zero exit status 1"),
         )
 
@@ -935,7 +935,7 @@ class TestEdgeCases:
         """With --expect-features, an uncountable source is sized by that
         count rather than rejected (issue #235)."""
         mocker.patch(
-            'cng_datasets.k8s.workflows._count_source_features',
+            'hexbuild.k8s.workflows._count_source_features',
             side_effect=Exception("ogrinfo returned non-zero exit status 1"),
         )
 
@@ -1278,7 +1278,7 @@ class TestRasterWorkflowGeneration:
         """Single non-COG source URL should auto-trigger preprocess-cog step."""
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmpdir:
-            with patch("cng_datasets.raster.cog.is_cog", return_value=False):
+            with patch("hexbuild.raster.cog.is_cog", return_value=False):
                 generate_raster_workflow(
                     dataset_name="test-noncog",
                     source_urls=self.SOURCE_URL,
@@ -1589,7 +1589,7 @@ class TestProfileLoading:
     @pytest.mark.timeout(5)
     def test_load_profile_from_user_dir(self, tmp_path, monkeypatch):
         """load_profile() finds profiles in the user config directory."""
-        import cng_datasets.k8s.workflows as wf_module
+        import hexbuild.k8s.workflows as wf_module
         user_profiles = tmp_path / "profiles"
         user_profiles.mkdir()
         (user_profiles / "my-cluster.yaml").write_text(
@@ -1700,7 +1700,7 @@ class TestTrimStringsWiring:
     """Issue #180: --trim-strings reaches the generated convert job command."""
 
     def test_convert_job_includes_trim_flag(self, monkeypatch):
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
@@ -1716,7 +1716,7 @@ class TestTrimStringsWiring:
             assert "--trim-strings" in cmd
 
     def test_convert_job_omits_flag_by_default(self, monkeypatch):
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
@@ -1778,7 +1778,7 @@ class TestStepManifestNamespace:
     @pytest.mark.timeout(10)
     def test_vector_step_manifests_are_namespaced(self, monkeypatch):
         """The gap was filed against raster, but the vector jobs had it too."""
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
@@ -1984,7 +1984,7 @@ class TestH0Subset:
         with tempfile.TemporaryDirectory() as tmpdir:
             job = self._hex_job(tmpdir, h0_subset=self.CONUS)
             script = job["spec"]["template"]["spec"]["containers"][0]["command"][2]
-            script = script.replace("cng-datasets raster", "echo RAN:")
+            script = script.replace("hexbuild raster", "echo RAN:")
             run = subprocess.run(
                 ["bash", "-c", script],
                 capture_output=True, text=True,
@@ -2019,7 +2019,7 @@ class TestH0Subset:
         with tempfile.TemporaryDirectory() as tmpdir:
             job = self._hex_job(tmpdir, h0_subset=self.CONUS)
             script = job["spec"]["template"]["spec"]["containers"][0]["command"][2]
-            script = script.replace("cng-datasets raster", "echo RAN:")
+            script = script.replace("hexbuild raster", "echo RAN:")
             for index in ("9", ""):
                 run = subprocess.run(
                     ["bash", "-c", script],
@@ -2041,7 +2041,7 @@ class TestCsvAndCountFlagsReachTheConvertStep:
     """
 
     def _convert_command(self, tmpdir, monkeypatch, **kwargs):
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         generate_dataset_workflow(
             dataset_name="ics209",
@@ -2082,7 +2082,7 @@ class TestHexWorkerSizing:
     """
     The hex pod's worker count is pinned in the manifest (issue #195).
 
-    Left unset, `cng-datasets raster` sizes its pool from the cgroup CPU quota
+    Left unset, `hexbuild raster` sizes its pool from the cgroup CPU quota
     and falls back to the node's core count when that is unreadable — so one
     manifest produced 48 workers on one node and 64 on another, on a pod that
     requested 4 CPUs, and peak RSS followed. Emitting CNG_HEX_WORKERS and
@@ -2091,7 +2091,7 @@ class TestHexWorkerSizing:
     """
 
     def _hex_container(self, tmpdir, monkeypatch, **kwargs):
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
         generate_raster_workflow(
             dataset_name="hexdemo",
@@ -2212,7 +2212,7 @@ class TestHexWorkerSizing:
     @pytest.mark.timeout(10)
     def test_armada_conversion_preserves_the_worker_count(self, monkeypatch):
         """--backend armada must not drop the lever (issue #183 is about what it does drop)."""
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_raster_workflow(
@@ -2233,11 +2233,11 @@ class TestHexWorkerSizing:
         """
         Only the raster hex step runs a worker pool.
 
-        `cng-datasets vector` never reads CNG_HEX_WORKERS, so emitting it on the
+        `hexbuild vector` never reads CNG_HEX_WORKERS, so emitting it on the
         vector hex job would be a knob that silently does nothing — the exact
         failure mode #195 exists to remove.
         """
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
@@ -2269,7 +2269,7 @@ class TestChunkResolutionGeneration:
     def _offline(self, monkeypatch):
         """Chunk enumeration and COG detection without network."""
         import duckdb
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
 
         def fake_enum(chunk_resolution, h0_subset=None, h0_grid_path=None, con=None):
@@ -2468,7 +2468,7 @@ class TestChunkResolutionBudget:
     @pytest.mark.parametrize("chunk_res,measured_gib", [(0, 32.0), (1, 4.6), (2, 0.68)])
     def test_model_reproduces_the_measured_points(self, chunk_res, measured_gib):
         """The constant is only credible if it returns the numbers it came from."""
-        from cng_datasets.k8s.workflows import estimate_chunk_peak_bytes
+        from hexbuild.k8s.workflows import estimate_chunk_peak_bytes
         est_gib = estimate_chunk_peak_bytes(10, chunk_res) / 2 ** 30
         assert abs(est_gib - measured_gib) / measured_gib < 0.10, (
             f"model says {est_gib:.2f} GiB at chunk res {chunk_res}, "
@@ -2484,7 +2484,7 @@ class TestChunkResolutionBudget:
         alone and badly wrong for everything else — scheduling, image pulls, and
         the source reads each pod does.
         """
-        from cng_datasets.k8s.workflows import select_chunk_resolution, estimate_chunk_peak_bytes
+        from hexbuild.k8s.workflows import select_chunk_resolution, estimate_chunk_peak_bytes
         for budget, expected in [("32Gi", 0), ("8Gi", 1), ("1Gi", 2)]:
             chosen = select_chunk_resolution(10, budget)
             assert chosen == expected, f"{budget} chose res {chosen}, expected {expected}"
@@ -2495,7 +2495,7 @@ class TestChunkResolutionBudget:
     @pytest.mark.timeout(30)
     def test_impossible_budget_says_so(self):
         """Only a budget below one cell's cost is truly unsatisfiable."""
-        from cng_datasets.k8s.workflows import select_chunk_resolution
+        from hexbuild.k8s.workflows import select_chunk_resolution
         with pytest.raises(ValueError, match="No chunk resolution fits"):
             select_chunk_resolution(10, "100")
 
@@ -2509,7 +2509,7 @@ class TestChunkResolutionBudget:
         before a single manifest is written.
         """
         import tempfile as _tf
-        from cng_datasets.k8s.workflows import select_chunk_resolution
+        from hexbuild.k8s.workflows import select_chunk_resolution
         assert select_chunk_resolution(10, "1Ki") >= 9
         with _tf.TemporaryDirectory() as tmpdir:
             with pytest.raises(ValueError, match="ceiling"):
@@ -2522,7 +2522,7 @@ class TestChunkResolutionBudget:
 
     @pytest.mark.timeout(30)
     def test_memory_quantities_parse(self):
-        from cng_datasets.k8s.workflows import _parse_memory_to_bytes as p
+        from hexbuild.k8s.workflows import _parse_memory_to_bytes as p
         assert p("32Gi") == 32 * 2 ** 30
         assert p("512Mi") == 512 * 2 ** 20
         assert p("1G") == 10 ** 9
@@ -2530,13 +2530,13 @@ class TestChunkResolutionBudget:
 
     @pytest.mark.timeout(30)
     def test_chunk_finer_than_target_is_rejected(self):
-        from cng_datasets.k8s.workflows import estimate_chunk_peak_bytes
+        from hexbuild.k8s.workflows import estimate_chunk_peak_bytes
         with pytest.raises(ValueError, match="finer than"):
             estimate_chunk_peak_bytes(8, 9)
 
 
 def _parse(q):
-    from cng_datasets.k8s.workflows import _parse_memory_to_bytes
+    from hexbuild.k8s.workflows import _parse_memory_to_bytes
     return _parse_memory_to_bytes(q)
 
 
@@ -2554,7 +2554,7 @@ class TestChunkBackendRouting:
     @pytest.fixture(autouse=True)
     def _offline(self, monkeypatch):
         import duckdb
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
 
         def fake_enum(chunk_resolution, h0_subset=None, h0_grid_path=None, con=None):
@@ -2636,7 +2636,7 @@ class TestHexFanOutSchedulingSafety:
 
     @pytest.fixture(autouse=True)
     def _offline(self, monkeypatch):
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
 
     def _raster_hex(self, tmpdir, **kwargs):
@@ -2647,7 +2647,7 @@ class TestHexFanOutSchedulingSafety:
             return yaml.safe_load(f)
 
     def _vector_hex(self, tmpdir, monkeypatch, **kwargs):
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         generate_dataset_workflow(
             dataset_name="vsched", source_url="https://example.com/x.gpkg",
@@ -2672,7 +2672,7 @@ class TestHexFanOutSchedulingSafety:
         Fixing the dataclass default but leaving the profile would fix nothing
         for anyone actually passing --profile nrp.
         """
-        from cng_datasets.k8s import load_profile
+        from hexbuild.k8s import load_profile
         assert not load_profile("nrp").get("priority_class")
 
     @pytest.mark.timeout(60)
@@ -2760,7 +2760,7 @@ class TestNamespaceAndQueueConfig:
 
     @pytest.fixture(autouse=True)
     def _offline(self, monkeypatch):
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
 
     def _build(self, tmpdir, **kwargs):
@@ -2815,7 +2815,7 @@ class TestNamespaceAndQueueConfig:
 
     @pytest.mark.timeout(60)
     def test_profile_supplies_the_namespace(self):
-        from cng_datasets.k8s import load_profile, cluster_config_from_args
+        from hexbuild.k8s import load_profile, cluster_config_from_args
         assert load_profile("nrp")["namespace"] == "geo-workflows"
         assert cluster_config_from_args(profile="nrp").namespace == "geo-workflows"
         assert cluster_config_from_args(namespace="other").namespace == "other"
@@ -2845,12 +2845,12 @@ class TestResourceNorms:
 
     @pytest.fixture(autouse=True)
     def _offline(self, monkeypatch):
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
 
     @staticmethod
     def _gi(quantity):
-        from cng_datasets.k8s.workflows import _parse_memory_to_bytes
+        from hexbuild.k8s.workflows import _parse_memory_to_bytes
         return _parse_memory_to_bytes(quantity) / 2 ** 30
 
     def _manifests(self, tmpdir):
@@ -2888,7 +2888,7 @@ class TestResourceNorms:
 
     @pytest.mark.timeout(120)
     def test_vector_defaults_stay_within_the_house_limits(self, monkeypatch):
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
@@ -2906,7 +2906,7 @@ class TestResourceNorms:
     @pytest.mark.timeout(60)
     def test_convert_asks_for_ephemeral_storage(self, monkeypatch):
         """Convert copies a remote .gdb to /tmp, so it must request disk (#373)."""
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
@@ -2925,7 +2925,7 @@ class TestResourceNorms:
         If they drift apart, auto either keeps a fan-out on k8s past what the
         namespace will hold, or sends work to a queue that did not need it.
         """
-        from cng_datasets.k8s.workflows import K8S_CHUNK_COUNT_GUIDELINE
+        from hexbuild.k8s.workflows import K8S_CHUNK_COUNT_GUIDELINE
         assert K8S_CHUNK_COUNT_GUIDELINE == self.MAX_PODS
 
 
@@ -2951,7 +2951,7 @@ class TestOrchestratorStopsOnFailedStep:
 
     @pytest.mark.timeout(10)
     def test_vector_orchestrator(self, mocker):
-        mocker.patch('cng_datasets.k8s.workflows._count_source_features',
+        mocker.patch('hexbuild.k8s.workflows._count_source_features',
                      return_value=5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(dataset_name="vec-ds", source_urls="https://example.com/x.gdb",
@@ -2979,7 +2979,7 @@ class TestConfigMapOwnedByOrchestrator:
     @staticmethod
     def _generate(kind, tmpdir, mocker):
         if kind == "vector":
-            mocker.patch('cng_datasets.k8s.workflows._count_source_features', return_value=5000)
+            mocker.patch('hexbuild.k8s.workflows._count_source_features', return_value=5000)
             generate_dataset_workflow(dataset_name="own/ds", source_urls="https://example.com/x.gdb",
                                       bucket="b", output_dir=tmpdir, h3_resolution=8)
         else:
@@ -3006,7 +3006,7 @@ class TestConfigMapOwnedByOrchestrator:
     def _run_helper(tmp_path, patch_exit):
         """Run own_configmap with a stub kubectl that logs its arguments."""
         import subprocess
-        from cng_datasets.k8s.workflows import _OWN_CONFIGMAP_SH
+        from hexbuild.k8s.workflows import _OWN_CONFIGMAP_SH
         log = tmp_path / "calls"
         stub = tmp_path / "kubectl"
         stub.write_text(
@@ -3047,7 +3047,7 @@ class TestShortUnitPriority:
 
     @staticmethod
     def _pods(tmpdir, monkeypatch, **kwargs):
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
         kwargs.setdefault("chunk_resolution", 1)
         generate_raster_workflow(dataset_name="ras", source_urls="https://e.com/x.tif",
@@ -3118,7 +3118,7 @@ class TestShortUnitPriority:
     def test_armada_jobs_keep_their_own_class(self, monkeypatch, capsys):
         """Armada maps k8s classes to its non-preemptible default (#183)."""
         import json
-        from cng_datasets.k8s.armada import DEFAULT_ARMADA_PRIORITY_CLASS
+        from hexbuild.k8s.armada import DEFAULT_ARMADA_PRIORITY_CLASS
         with tempfile.TemporaryDirectory() as tmpdir:
             self._pods(tmpdir, monkeypatch, backend="armada")
             files = list(Path(tmpdir).glob("armada-*hex*"))
@@ -3137,7 +3137,7 @@ class TestMultiYearRasterWorkflow:
     YEARS = "1985,2000-2001"
 
     def _generate(self, tmpdir, monkeypatch, cog=True, **kwargs):
-        import cng_datasets.raster.cog as cogmod
+        import hexbuild.raster.cog as cogmod
         monkeypatch.setattr(cogmod, "is_cog", lambda *a, **k: cog)
         kwargs.setdefault("source_urls", "s3://src/nlcd_{year}.tif")
         kwargs.setdefault("years", self.YEARS)
@@ -3147,7 +3147,7 @@ class TestMultiYearRasterWorkflow:
         return lambda step: yaml.safe_load(open(Path(tmpdir) / f"land-cover-nlcd-{step}.yaml"))
 
     @staticmethod
-    def _run(job, index, program="cng-datasets"):
+    def _run(job, index, program="hexbuild"):
         import subprocess
         script = job["spec"]["template"]["spec"]["containers"][0]["command"][2]
         script = script.replace(program, "echo RAN:")
@@ -3157,7 +3157,7 @@ class TestMultiYearRasterWorkflow:
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
 
     def test_parse_years(self):
-        from cng_datasets.k8s.workflows import parse_years
+        from hexbuild.k8s.workflows import parse_years
         assert parse_years("1985, 1990,2015-2017,1990") == [1985, 1990, 2015, 2016, 2017]
         assert parse_years([2001, 1999]) == [1999, 2001]
         assert parse_years(None) is None
@@ -3190,7 +3190,7 @@ class TestMultiYearRasterWorkflow:
     def test_armada_literal_index_is_valid_bash(self, monkeypatch):
         """The converter rewrites ${JOB_COMPLETION_INDEX} to a literal, which
         must still be arithmetic bash can evaluate."""
-        from cng_datasets.k8s.armada import _replace_completion_index
+        from hexbuild.k8s.armada import _replace_completion_index
         with tempfile.TemporaryDirectory() as tmpdir:
             job = self._generate(tmpdir, monkeypatch, h0_subset=self.CONUS)("hex")
             _replace_completion_index(job["spec"]["template"]["spec"], 17)
@@ -3263,7 +3263,7 @@ class TestMultiYearRasterWorkflow:
 def test_hex_manifest_states_its_cpu_request(monkeypatch):
     """NRP enforces no cpu quota, so a pod cannot read its request from the
     cgroup; the usage each chunk records takes it from CNG_POD_CPU (#183)."""
-    import cng_datasets.raster.cog as cog
+    import hexbuild.raster.cog as cog
     monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
     with tempfile.TemporaryDirectory() as tmpdir:
         generate_raster_workflow(dataset_name="cpudemo", source_urls="https://example.com/x.tif",
@@ -3285,7 +3285,7 @@ class TestFractionsBesideMode:
                   h0_subset=[51, 69, 71, 89], chunk_resolution=2)
 
     def _build(self, root, monkeypatch, resampling, cog=False, **kwargs):
-        import cng_datasets.raster.cog as cogmod
+        import hexbuild.raster.cog as cogmod
         monkeypatch.setattr(cogmod, "is_cog", lambda *a, **k: cog)
         out = Path(root) / resampling
         kwargs = {"source_urls": "s3://public-land-cover/raw/worldcover-peru.tif",
@@ -3377,7 +3377,7 @@ class TestRasterCutlineWorkflow:
     polygon through, quoted (#344)."""
 
     def _gen(self, tmpdir, monkeypatch, **kwargs):
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
         generate_raster_workflow(
             dataset_name="worldcover-2021/peru", source_urls="s3://b/worldcover.tif",
@@ -3393,7 +3393,7 @@ class TestRasterCutlineWorkflow:
                             cutline_where="iso3 = 'PER'")
             job = yaml.safe_load(open(out / "worldcover-2021-peru-preprocess-cog.yaml"))
             cmd = job["spec"]["template"]["spec"]["containers"][0]["command"][2]
-            args = shlex.split(cmd.split("cng-datasets raster", 1)[1].split("\n\necho")[0]
+            args = shlex.split(cmd.split("hexbuild raster", 1)[1].split("\n\necho")[0]
                                .replace("\\\n", " "))
             assert args[args.index("--cutline") + 1] == "s3://b/boundaries.parquet"
             assert args[args.index("--cutline-where") + 1] == "iso3 = 'PER'"
@@ -3427,7 +3427,7 @@ class TestRasterValueUnits:
     """`--value-units` is checked at generation and reaches the hex job (#105)."""
 
     def _gen(self, tmpdir, monkeypatch, **kwargs):
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
         generate_raster_workflow(dataset_name="carbon/irrecoverable-2018",
                                  source_urls="s3://b/c.tif", bucket="public-carbon",
@@ -3440,7 +3440,7 @@ class TestRasterValueUnits:
         import shlex
         with tempfile.TemporaryDirectory() as tmpdir:
             cmd = self._gen(tmpdir, monkeypatch, hex_resampling="total", value_units="Mg C ha-1")
-            args = shlex.split(cmd.split("cng-datasets raster", 1)[1])
+            args = shlex.split(cmd.split("hexbuild raster", 1)[1])
             assert args[args.index("--hex-resampling") + 1] == "total"
             assert args[args.index("--value-units") + 1] == "Mg C ha-1"
 
@@ -3468,7 +3468,7 @@ class TestGpuNodeAffinity:
 
     @staticmethod
     def _pods(tmpdir, monkeypatch, **kwargs):
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
         monkeypatch.setattr(wf, "_detect_geometry_type", lambda *a, **k: "point")
         generate_dataset_workflow(dataset_name="mre/points", source_url="https://e.com/x.parquet",
@@ -3516,7 +3516,7 @@ class TestGpuNodeAffinity:
         assert "requiredDuringSchedulingIgnoredDuringExecution" not in text
 
     def test_the_opportunistic_sync_job_has_no_gpu_affinity(self):
-        from cng_datasets.k8s.workflows import generate_sync_job
+        from hexbuild.k8s.workflows import generate_sync_job
         with tempfile.TemporaryDirectory() as tmpdir:
             out = generate_sync_job("sync-x", "nrp:a/b", "aws:c/d", output_file=f"{tmpdir}/s.yaml")
             pod = yaml.safe_load(Path(out).read_text())["spec"]["template"]["spec"]

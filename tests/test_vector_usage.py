@@ -14,9 +14,9 @@ import duckdb
 import pytest
 import yaml
 
-from cng_datasets.vector.chunk_plan import run_plan
-from cng_datasets.vector.h3_tiling import process_vector_chunks
-from cng_datasets.vector.repartition import repartition_by_h0
+from hexbuild.vector.chunk_plan import run_plan
+from hexbuild.vector.h3_tiling import process_vector_chunks
+from hexbuild.vector.repartition import repartition_by_h0
 
 GIB = 2 ** 30
 BASELINE = 0.5 * GIB
@@ -41,8 +41,8 @@ def _source(tmp: Path) -> str:
 
 def _fake_usage(monkeypatch, plan_url):
     """Stand in for the cgroup: peak memory linear in the chunk's estimate."""
-    import cng_datasets.h3_chunks as h3c
-    import cng_datasets.vector.h3_tiling as tiling
+    import hexbuild.h3_chunks as h3c
+    import hexbuild.vector.h3_tiling as tiling
 
     seen = {}
     real_record = tiling.record_vector_chunk_usage
@@ -99,7 +99,7 @@ class TestChunkMarker:
 
     @pytest.mark.timeout(120)
     def test_a_failed_record_does_not_fail_the_chunk(self, tmp_path, monkeypatch):
-        import cng_datasets.h3_chunks as h3c
+        import hexbuild.h3_chunks as h3c
         src = _source(tmp_path)
         chunks = tmp_path / "chunks"
         chunks.mkdir()
@@ -175,7 +175,7 @@ class TestUsageSidecar:
 class TestGeneratedRepartition:
     @pytest.mark.timeout(10)
     def test_repartition_records_usage_and_shape(self):
-        from cng_datasets.k8s.workflows import generate_dataset_workflow
+        from hexbuild.k8s.workflows import generate_dataset_workflow
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
                 dataset_name="mydata/fee",

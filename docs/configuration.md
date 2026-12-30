@@ -40,13 +40,13 @@ A profile is a YAML file containing cluster-specific values. Use `--profile` to 
 
 **Resolution order** for `--profile <name>`:
 1. Treat as a file path if it ends in `.yaml`/`.yml` or contains `/`
-2. `~/.config/cng-datasets/profiles/<name>.yaml`
+2. `~/.config/hexbuild/profiles/<name>.yaml`
 3. Built-in package profiles
 
 #### Writing a custom profile
 
 ```yaml
-# ~/.config/cng-datasets/profiles/my-cluster.yaml
+# ~/.config/hexbuild/profiles/my-cluster.yaml
 name: my-cluster          # display-only, not used by the tool
 s3_endpoint: minio.my-cluster.svc.cluster.local
 s3_public_endpoint: minio.my-cluster.io
@@ -69,22 +69,22 @@ credentials don't cover.
 #### Using a profile via CLI
 
 ```bash
-# Use a named profile from ~/.config/cng-datasets/profiles/
-cng-datasets workflow \
+# Use a named profile from ~/.config/hexbuild/profiles/
+hexbuild workflow \
   --dataset redlining \
   --source-url https://example.com/data.gpkg \
   --bucket public-redlining \
   --profile my-cluster
 
 # Or pass a path directly
-cng-datasets workflow \
+hexbuild workflow \
   --dataset redlining \
   --source-url https://example.com/data.gpkg \
   --bucket public-redlining \
   --profile ./profiles/my-cluster.yaml
 
 # Override a single field from the profile
-cng-datasets workflow \
+hexbuild workflow \
   --dataset redlining \
   --source-url https://example.com/data.gpkg \
   --bucket public-redlining \
@@ -98,13 +98,13 @@ Pass any combination of flags without a profile for one-off overrides:
 
 ```bash
 # NRP Nautilus (default — no flags needed)
-cng-datasets workflow \
+hexbuild workflow \
   --dataset redlining \
   --source-url https://example.com/data.gpkg \
   --bucket public-redlining
 
 # MinIO on a private cluster (all flags)
-cng-datasets workflow \
+hexbuild workflow \
   --dataset redlining \
   --source-url https://example.com/data.gpkg \
   --bucket my-bucket \
@@ -122,7 +122,7 @@ cng-datasets workflow \
 The same `profile` parameter and per-field kwargs are available on `generate_dataset_workflow` and `generate_raster_workflow`:
 
 ```python
-from cng_datasets.k8s import generate_dataset_workflow, load_profile, cluster_config_from_args
+from hexbuild.k8s import generate_dataset_workflow, load_profile, cluster_config_from_args
 
 # Using a profile file
 generate_dataset_workflow(
@@ -150,7 +150,7 @@ print(values)
 For direct programmatic use, `ClusterConfig` holds all settings with NRP defaults:
 
 ```python
-from cng_datasets.k8s import ClusterConfig
+from hexbuild.k8s import ClusterConfig
 
 # Default NRP config
 cfg = ClusterConfig()
@@ -180,7 +180,7 @@ kubectl create secret generic s3-creds-redlining \
   -n geo-workflows
 
 # 2. Generate workflow using that scoped secret
-cng-datasets workflow \
+hexbuild workflow \
   --dataset redlining \
   --source-url https://example.com/data.gpkg \
   --bucket public-redlining \
@@ -220,7 +220,7 @@ set_secrets(con)
 Pass credentials directly to processors:
 
 ```python
-from cng_datasets.vector import H3VectorProcessor
+from hexbuild.vector import H3VectorProcessor
 
 processor = H3VectorProcessor(
     input_url="s3://bucket/input.parquet",
@@ -290,7 +290,7 @@ endpoint = https://your-account-id.r2.cloudflarestorage.com
 ### Python API
 
 ```python
-from cng_datasets.storage import RcloneSync
+from hexbuild.storage import RcloneSync
 
 # Use default config
 syncer = RcloneSync()
@@ -308,7 +308,7 @@ syncer.sync(
 ### Command-Line
 
 ```bash
-cng-datasets storage sync \
+hexbuild storage sync \
     --source aws:bucket/data \
     --destination cloudflare:bucket/data
 ```
@@ -318,7 +318,7 @@ cng-datasets storage sync \
 Configure CORS for public bucket access:
 
 ```python
-from cng_datasets.storage import configure_bucket_cors
+from hexbuild.storage import configure_bucket_cors
 
 configure_bucket_cors(
     bucket_name="my-public-bucket",
@@ -329,7 +329,7 @@ configure_bucket_cors(
 Or use command-line:
 
 ```bash
-cng-datasets storage cors \
+hexbuild storage cors \
     --bucket my-public-bucket \
     --endpoint https://s3.amazonaws.com
 ```
@@ -356,7 +356,7 @@ docker run --rm \
   -v ~/.aws:/root/.aws:ro \
   -v $(pwd):/data \
   ghcr.io/schmidtdse/hexbuild:latest \
-  cng-datasets raster --input /data/input.tif
+  hexbuild raster --input /data/input.tif
 
 # Use environment variables
 docker run --rm \
@@ -364,7 +364,7 @@ docker run --rm \
   -e AWS_SECRET_ACCESS_KEY \
   -v $(pwd):/data \
   ghcr.io/schmidtdse/hexbuild:latest \
-  cng-datasets raster --input /data/input.tif
+  hexbuild raster --input /data/input.tif
 ```
 
 ## GDAL Configuration
@@ -376,7 +376,7 @@ For raster processing with GDAL:
 Use `/vsis3/` for direct S3 access:
 
 ```python
-from cng_datasets.raster import RasterProcessor
+from hexbuild.raster import RasterProcessor
 
 processor = RasterProcessor(
     input_path="/vsis3/bucket/data.tif",  # Direct S3 access
@@ -412,7 +412,7 @@ processor = H3VectorProcessor(
 )
 
 # Raster processing
-from cng_datasets.raster import RasterProcessor
+from hexbuild.raster import RasterProcessor
 
 processor = RasterProcessor(
     input_path="data.tif",
@@ -424,7 +424,7 @@ processor = RasterProcessor(
 
 ```bash
 # Kubernetes job parallelism
-cng-datasets workflow \
+hexbuild workflow \
   --dataset my-dataset \
   --max-parallelism 50  # Adjust based on cluster capacity
 ```

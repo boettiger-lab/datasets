@@ -6,7 +6,7 @@ import tempfile
 import duckdb
 import pytest
 
-from cng_datasets.hex_checks import assert_h3_columns_unsigned
+from hexbuild.hex_checks import assert_h3_columns_unsigned
 
 
 def _fetch(con):

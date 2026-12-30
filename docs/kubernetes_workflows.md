@@ -4,7 +4,7 @@ Generate and run complete Kubernetes workflows for large-scale geospatial proces
 
 ## Overview
 
-`cng-datasets workflow`, `raster-workflow` and `mdim-workflow` generate every manifest a build needs and an orchestrator Job that runs them in order inside the cluster. Nothing runs on the machine that generates the YAML, and once the orchestrator is applied you can disconnect.
+`hexbuild workflow`, `raster-workflow` and `mdim-workflow` generate every manifest a build needs and an orchestrator Job that runs them in order inside the cluster. Nothing runs on the machine that generates the YAML, and once the orchestrator is applied you can disconnect.
 
 The steps all call the same Python functions documented in the [API reference](api_reference.md), so a small dataset can be converted directly in Python without any of this.
 
@@ -12,7 +12,7 @@ The steps all call the same Python functions documented in the [API reference](a
 
 ### Vector pipeline
 
-`cng-datasets workflow` writes these files to `--output-dir`:
+`hexbuild workflow` writes these files to `--output-dir`:
 
 | File | Purpose |
 |------|---------|
@@ -34,7 +34,7 @@ Portolan asks every data asset for `file:size` and `file:checksum` (PORTO-CORE-0
 ```json
 {
   "bucket": "public-census",
-  "generator": "cng-datasets 0.15.0",
+  "generator": "hexbuild 0.15.0",
   "created": "2026-11-18T20:00:00Z",
   "files": {
     "census-2024/county.parquet": {"file:size": 1234, "file:checksum": "1220…", "created": "2026-11-18T19:40:12Z"},
@@ -51,7 +51,7 @@ Keys are object keys relative to the bucket. A `files` entry merges into a STAC 
 The same command backfills a dataset built before this step existed:
 
 ```bash
-cng-datasets checksums s3://<bucket>/<ds>.parquet s3://<bucket>/<ds>.pmtiles s3://<bucket>/<ds>/hex/ \
+hexbuild checksums s3://<bucket>/<ds>.parquet s3://<bucket>/<ds>.pmtiles s3://<bucket>/<ds>/hex/ \
   --output s3://<bucket>/<ds>.checksums.json
 ```
 
@@ -69,7 +69,7 @@ The PMTiles step runs in one pod by default. It writes the whole dataset as GeoJ
 
 Convert writes rows in Hilbert order, so each row range is a compact patch of the map and the parts seldom share a tile. The low zooms, where every part would land in the same few tiles, come from the overview instead. The merge refuses to run unless every part and the overview are present.
 
-The merge passes `-pk` on purpose. Without it, `tile-join` drops any merged tile over 500 KB, features and all, and still exits 0. With it, such a tile is kept whole, and the merge's `cng-datasets pmtiles-check` step reports how many tiles are over the limit and at which zooms. If it reports any, raise `--pmtiles-split-zoom` or use fewer chunks. `--pmtiles-storage` sets each pod's ephemeral storage (default 50Gi).
+The merge passes `-pk` on purpose. Without it, `tile-join` drops any merged tile over 500 KB, features and all, and still exits 0. With it, such a tile is kept whole, and the merge's `hexbuild pmtiles-check` step reports how many tiles are over the limit and at which zooms. If it reports any, raise `--pmtiles-split-zoom` or use fewer chunks. `--pmtiles-storage` sets each pod's ephemeral storage (default 50Gi).
 
 Inputs with `--no-spatial-order` still work, but their row ranges are not compact, so neighbouring parts overlap more and oversized tiles are more likely.
 
@@ -87,12 +87,12 @@ These options apply to the single-pod job and to chunked builds (#383):
 By default tippecanoe keeps each tile under 500 KB by dropping and coalescing features in the densest tiles. Some layers must be complete at high zooms. Statewide parcels with ~185 attributes lost parcels at z14 this way. For a layer like that, build a high-zoom-only lossless tileset, and expect `pmtiles-check` to report tiles over 500 KB:
 
 ```bash
-cng-datasets workflow ... --pmtiles-chunks 50 \
+hexbuild workflow ... --pmtiles-chunks 50 \
   --pmtiles-min-zoom 12 --pmtiles-max-zoom 16 \
   --pmtiles-columns apn,owner,land_use --pmtiles-no-drop
 ```
 
-A lossless build also checks itself before it publishes (#416). After tiling, `cng-datasets pmtiles-features` reads the distinct `_cng_fid` in the tiles at the lowest lossless zoom and the max zoom, then anti-joins them with the GeoParquet. In a chunked build the lowest lossless zoom is the split zoom; in a single-pod build it is the min zoom. Every missing feature is logged with its geometry type and area. The step fails if the max zoom misses a point, a line or a polygon of 5 m² or more. A smaller polygon can collapse to zero area on the tile grid, and tippecanoe drops it whatever its flags; the CA parcels had 12 such slivers, from 0.03 to 4.1 m². `--pmtiles-min-area-m2` moves that threshold. `--pmtiles-feature-check report` counts without failing, which on a build that drops features measures how much it dropped. `off` skips the check. The default is `enforce` with `--pmtiles-no-drop` and `off` otherwise. The decoder reads about 70,000 features a second per worker, so a statewide parcel layer takes a few minutes per zoom.
+A lossless build also checks itself before it publishes (#416). After tiling, `hexbuild pmtiles-features` reads the distinct `_cng_fid` in the tiles at the lowest lossless zoom and the max zoom, then anti-joins them with the GeoParquet. In a chunked build the lowest lossless zoom is the split zoom; in a single-pod build it is the min zoom. Every missing feature is logged with its geometry type and area. The step fails if the max zoom misses a point, a line or a polygon of 5 m² or more. A smaller polygon can collapse to zero area on the tile grid, and tippecanoe drops it whatever its flags; the CA parcels had 12 such slivers, from 0.03 to 4.1 m². `--pmtiles-min-area-m2` moves that threshold. `--pmtiles-feature-check report` counts without failing, which on a build that drops features measures how much it dropped. `off` skips the check. The default is `enforce` with `--pmtiles-no-drop` and `off` otherwise. The decoder reads about 70,000 features a second per worker, so a statewide parcel layer takes a few minutes per zoom.
 
 The plan step runs only when chunks are planned by cells (the default). With `--chunk-size` the hex Job is cut into a fixed number of features per chunk and there is no plan step. When there is a plan, the hex manifest holds only an upper bound on completions and the orchestrator resizes it to the plan, so always apply the hex step through `workflow.yaml` rather than on its own.
 
@@ -105,7 +105,7 @@ The plan step runs only when chunks are planned by cells (the default). With `--
 ### 1. Generate workflow files
 
 ```bash
-cng-datasets workflow \
+hexbuild workflow \
   --dataset my-dataset \
   --source-url https://example.com/data.gpkg \
   --bucket public-my-dataset \
@@ -119,7 +119,7 @@ Jobs run in the `geo-workflows` namespace unless `--namespace` or a profile says
 ### 2. Run the workflow
 
 ```bash
-# Once per namespace, and again after upgrading cng-datasets
+# Once per namespace, and again after upgrading hexbuild
 kubectl apply -f my-dataset/workflow-rbac.yaml
 
 # Apply the step manifests and start the orchestrator (safe to re-run)
@@ -178,7 +178,7 @@ All cluster-specific values default to NRP Nautilus. Override any of them to tar
 Save cluster settings once, reuse across datasets:
 
 ```yaml
-# ~/.config/cng-datasets/profiles/my-cluster.yaml
+# ~/.config/hexbuild/profiles/my-cluster.yaml
 s3_endpoint: minio.my-cluster.svc.cluster.local
 s3_public_endpoint: minio.my-cluster.io
 s3_secret_name: minio-credentials
@@ -189,7 +189,7 @@ node_affinity: none
 ```
 
 ```bash
-cng-datasets workflow \
+hexbuild workflow \
   --dataset my-dataset \
   --source-url https://example.com/data.gpkg \
   --bucket my-bucket \
@@ -202,7 +202,7 @@ Individual flags override profile values when both are given.
 #### Example: MinIO without a profile file
 
 ```bash
-cng-datasets workflow \
+hexbuild workflow \
   --dataset my-dataset \
   --source-url https://example.com/data.gpkg \
   --bucket my-bucket \
@@ -228,7 +228,7 @@ kubectl create secret generic s3-creds-my-dataset \
   -n geo-workflows
 
 # Generate workflow using the scoped secret
-cng-datasets workflow \
+hexbuild workflow \
   --dataset my-dataset \
   --source-url https://example.com/data.gpkg \
   --bucket public-my-dataset \
@@ -243,7 +243,7 @@ Jobs will use only the credentials for `public-my-dataset`, with no access to ot
 The same options are available when calling `generate_dataset_workflow` or `generate_raster_workflow` directly:
 
 ```python
-from cng_datasets.k8s import generate_dataset_workflow
+from hexbuild.k8s import generate_dataset_workflow
 
 generate_dataset_workflow(
     dataset_name="my-dataset",
@@ -297,7 +297,7 @@ s3://bucket/
     └── rollup-h<R>.stac-asset.json
 ```
 
-Hex files carry one column per resolution (`h10`, `h9`, `h8`, `h0`) alongside the feature id. The GeoParquet and hex files record the cng-datasets and DuckDB versions that built them in their Parquet key-value metadata.
+Hex files carry one column per resolution (`h10`, `h9`, `h8`, `h0`) alongside the feature id. The GeoParquet and hex files record the hexbuild and DuckDB versions that built them in their Parquet key-value metadata.
 
 ### Coarse rollups
 
@@ -308,7 +308,7 @@ A hex file holds one row per native cell, so a query that joins at a coarser res
 
 Rows are grouped by `--rollup-group-column COL` (one row per value) and each `--rollup-union NAME=WHERE` (one row for the records matching WHERE, e.g. `All=TRUE`), labelled in a `rollup_group` column (`--rollup-label-column` renames it). A union does not add across groups, because overlapping features are counted once, so a combined group is its own row. With neither option there is one row per cell over the whole layer. `--rollup-where SQL` filters the hex rows first.
 
-The Job has one index per h0 cell (122), each a short pod rolling up one partition; a partition the layer does not have exits at once. Before writing, each pod checks that every group's rows hold exactly its records' native cells (or sum to their total), and that shares lie in [0, 1]. Each also writes `s3://bucket/<dataset>/rollup-h<R>.stac-asset.json`, a STAC asset to copy into the collection: href, `h3:native_resolution`, `table:columns` and a description with an example join. The rollups are in the checksums. `cng-datasets rollup` runs the same step by hand, for one partition (`--h0` or `--index`). Rollups of a `--years` raster build are not yet supported.
+The Job has one index per h0 cell (122), each a short pod rolling up one partition; a partition the layer does not have exits at once. Before writing, each pod checks that every group's rows hold exactly its records' native cells (or sum to their total), and that shares lie in [0, 1]. Each also writes `s3://bucket/<dataset>/rollup-h<R>.stac-asset.json`, a STAC asset to copy into the collection: href, `h3:native_resolution`, `table:columns` and a description with an example join. The rollups are in the checksums. `hexbuild rollup` runs the same step by hand, for one partition (`--h0` or `--index`). Rollups of a `--years` raster build are not yet supported.
 
 ### Hex partitions in STAC
 
@@ -396,7 +396,7 @@ Add `--backend armada` to any workflow command. `raster-workflow` and `mdim-work
 
 ```bash
 # Vector workflow
-cng-datasets workflow \
+hexbuild workflow \
   --dataset my-dataset \
   --source-url https://example.com/data.gpkg \
   --bucket public-my-dataset \
@@ -404,7 +404,7 @@ cng-datasets workflow \
   --output-dir my-dataset/
 
 # Raster workflow
-cng-datasets raster-workflow \
+hexbuild raster-workflow \
   --dataset my-raster \
   --source-url https://example.com/data.tif \
   --bucket public-my-raster \
@@ -425,7 +425,7 @@ armadactl submit my-dataset/armada-my-dataset-convert.yaml
 # wait for completion
 armadactl submit my-dataset/armada-my-dataset-plan.yaml
 # wait for completion, then write the hex jobs from the plan
-cng-datasets armada-hex my-dataset/armada-my-dataset-hex.json
+hexbuild armada-hex my-dataset/armada-my-dataset-hex.json
 armadactl submit my-dataset/armada-my-dataset-hex-0000.yaml   # and each batch it lists
 # wait for completion (this is the long parallel step)
 armadactl submit my-dataset/armada-my-dataset-repartition.yaml
@@ -441,7 +441,7 @@ A planned vector build's chunk count is decided by its plan step, after
 convert. On k8s the orchestrator sizes the hex Job to the plan. Armada files
 are written ahead of time, so generation leaves the hex step out and writes
 `armada-<name>-hex.json` instead. After the plan job succeeds,
-`cng-datasets armada-hex <that file>` reads the plan's chunk count from S3 and
+`hexbuild armada-hex <that file>` reads the plan's chunk count from S3 and
 writes exactly that many hex jobs. It reads through the profile's public
 endpoint, signed when `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are set.
 Where the plan can't be read from your machine, pass `--chunks N` from the
@@ -488,7 +488,7 @@ Choose the class explicitly with `--armada-priority-class`, which accepts a shor
 class name:
 
 ```bash
-cng-datasets workflow ... --backend armada --armada-priority-class preemptible
+hexbuild workflow ... --backend armada --armada-priority-class preemptible
 ```
 
 | Shorthand | Armada class | Preemptible? | Priority |

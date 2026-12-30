@@ -13,16 +13,16 @@ from pathlib import Path
 import pytest
 import yaml
 
-import cng_datasets.k8s.workflows as wf
-from cng_datasets.k8s import generate_dataset_workflow
-from cng_datasets.k8s.armada import (
+import hexbuild.k8s.workflows as wf
+from hexbuild.k8s import generate_dataset_workflow
+from hexbuild.k8s.armada import (
     CHUNKS_PER_JOB_ANNOTATION,
     armada_hex_from_plan,
     bundle_indices,
     k8s_indexed_job_to_armada,
     write_indexed_batches,
 )
-from cng_datasets.k8s.workflows import generate_raster_workflow
+from hexbuild.k8s.workflows import generate_raster_workflow
 
 FIXTURE_URL = "https://s3-west.nrp-nautilus.io/public-test/fixtures/test-fixture.gpkg"
 
@@ -109,7 +109,7 @@ class TestBundling:
         assert sorted(p.name for p in tmp_path.iterdir()) == ["done-0", "done-1"]
 
     def test_a_container_that_is_not_a_shell_script_is_refused(self):
-        job = _job(command=["cng-datasets", "raster", "--chunk-index", "${JOB_COMPLETION_INDEX}"])
+        job = _job(command=["hexbuild", "raster", "--chunk-index", "${JOB_COMPLETION_INDEX}"])
         with pytest.raises(ValueError, match="--chunks-per-job 1"):
             k8s_indexed_job_to_armada(job, queue="q", job_set_id="s", chunks_per_job=2)
 
@@ -125,7 +125,7 @@ class TestBundling:
 class TestRasterDefaults:
     @staticmethod
     def _build(tmpdir, monkeypatch, **kwargs):
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
         kwargs.setdefault("chunk_resolution", 1)
         generate_raster_workflow(dataset_name="ras", source_urls="https://e.com/x.tif",
@@ -170,7 +170,7 @@ class TestRasterDefaults:
 
     @pytest.mark.timeout(20)
     def test_k8s_backend_is_unchanged(self, tmp_path, monkeypatch):
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "is_cog", lambda *a, **k: True)
         generate_raster_workflow(dataset_name="ras", source_urls="https://e.com/x.tif",
                                  bucket="b", output_dir=str(tmp_path), h0_subset=[50],
@@ -201,7 +201,7 @@ class TestVectorAndGapfill:
 
     @pytest.mark.timeout(30)
     def test_gapfill_bundles_as_the_manifest_says(self, tmp_path, monkeypatch):
-        import cng_datasets.raster.merge as merge
+        import hexbuild.raster.merge as merge
         monkeypatch.setattr(merge, "find_missing_chunks", lambda *a: [3, 4, 9, 11, 12])
         manifest = tmp_path / "hex.yaml"
         manifest.write_text(yaml.safe_dump(

@@ -10,9 +10,9 @@ import os
 import shutil
 import subprocess
 import duckdb
-from cng_datasets.duckdb_memory import memory_bytes, to_duckdb_memory_limit
-from cng_datasets.hex_checks import assert_h3_columns_unsigned
-from cng_datasets.storage.s3 import configure_s3_credentials
+from hexbuild.duckdb_memory import memory_bytes, to_duckdb_memory_limit
+from hexbuild.hex_checks import assert_h3_columns_unsigned
+from hexbuild.storage.s3 import configure_s3_credentials
 from ..provenance import kv_metadata_sql
 from .geoparquet import covering_columns
 
@@ -40,7 +40,7 @@ UNKNOWN_CPU_THREADS = 8
 
 def repartition_threads(con) -> int:
     """DuckDB threads for this pod: its cpu request, else at most 8 (#339)."""
-    from cng_datasets.h3_chunks import _cpu_request
+    from hexbuild.h3_chunks import _cpu_request
     cpus = _cpu_request()
     if cpus:
         threads = max(1, math.ceil(cpus))
@@ -411,7 +411,7 @@ def repartition_by_h0(
         # After the published output is complete, before cleanup purges the
         # markers. A failure here is reported, never fatal: the data is done.
         try:
-            from cng_datasets.raster.merge import report_chunk_usage, write_usage_sidecar
+            from hexbuild.raster.merge import report_chunk_usage, write_usage_sidecar
             from .usage import fit_memory_to_cells
             summary = report_chunk_usage(chunks_dir, con, hex_workers=False)
             if summary:

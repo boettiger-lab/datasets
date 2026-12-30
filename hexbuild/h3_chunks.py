@@ -14,7 +14,7 @@ from typing import List, Optional
 
 import duckdb
 
-from cng_datasets.storage.s3 import configure_s3_credentials
+from hexbuild.storage.s3 import configure_s3_credentials
 
 DEFAULT_H0_GRID_PATH = "s3://public-grids/hex/h0-valid.parquet"
 

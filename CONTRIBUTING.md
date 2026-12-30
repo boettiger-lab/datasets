@@ -1,6 +1,6 @@
-# Contributing to CNG Datasets
+# Contributing to hexbuild
 
-Thank you for your interest in contributing to the CNG Datasets toolkit! This document provides guidelines for contributing to the project.
+Thank you for your interest in contributing to the hexbuild toolkit! This document provides guidelines for contributing to the project.
 
 ## Development Setup
 
@@ -46,7 +46,7 @@ pytest tests/test_raster.py -v
 
 Run with coverage:
 ```bash
-pytest --cov=cng_datasets tests/
+pytest --cov=hexbuild tests/
 ```
 
 **Note on GDAL Tests**: Some raster tests require GDAL with NumPy array support. If you see tests being skipped, you have two options:
@@ -57,10 +57,10 @@ Run tests in the Docker container with full GDAL support:
 
 ```bash
 # Build the image locally
-docker build -t cng-datasets .
+docker build -t hexbuild .
 
 # Run tests in container
-docker run --rm -v $(pwd):/workspace -w /workspace cng-datasets \
+docker run --rm -v $(pwd):/workspace -w /workspace hexbuild \
   bash -c "pip install -e '.[dev,raster]' && pytest tests/ -v"
 ```
 
@@ -94,17 +94,17 @@ We use `black` for code formatting and `ruff` for linting.
 
 Format code:
 ```bash
-black cng_datasets/ tests/
+black hexbuild/ tests/
 ```
 
 Lint code:
 ```bash
-ruff check cng_datasets/ tests/
+ruff check hexbuild/ tests/
 ```
 
 Type checking (optional):
 ```bash
-mypy cng_datasets/
+mypy hexbuild/
 ```
 
 ### Making Changes
@@ -119,8 +119,8 @@ git checkout -b feature/your-feature-name
 3. Run tests and linters:
 ```bash
 pytest tests/
-black cng_datasets/ tests/
-ruff check cng_datasets/ tests/
+black hexbuild/ tests/
+ruff check hexbuild/ tests/
 ```
 
 4. Commit your changes with a descriptive message:
@@ -135,10 +135,10 @@ git commit -m "Add feature: description of your changes"
 ### Adding New Processing Functions
 
 1. Add your function to the appropriate module:
-   - Vector processing: `cng_datasets/vector/`
-   - Raster processing: `cng_datasets/raster/`
-   - Storage utilities: `cng_datasets/storage/`
-   - Kubernetes jobs: `cng_datasets/k8s/`
+   - Vector processing: `hexbuild/vector/`
+   - Raster processing: `hexbuild/raster/`
+   - Storage utilities: `hexbuild/storage/`
+   - Kubernetes jobs: `hexbuild/k8s/`
 
 2. Add comprehensive docstrings following the existing style
 
@@ -151,7 +151,7 @@ git commit -m "Add feature: description of your changes"
 
 ### Adding New CLI Commands
 
-1. Add command definition in `cng_datasets/cli.py`
+1. Add command definition in `hexbuild/cli.py`
 
 2. Add implementation in the appropriate module
 

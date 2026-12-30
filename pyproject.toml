@@ -3,7 +3,7 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cng-datasets"
+name = "hexbuild"
 version = "0.22.13"
 description = "Cloud-native geospatial dataset processing toolkit"
 readme = "README.md"
@@ -58,15 +58,15 @@ Issues = "https://github.com/SchmidtDSE/hexbuild/issues"
 Changelog = "https://github.com/SchmidtDSE/hexbuild/blob/main/CHANGELOG.md"
 
 [project.scripts]
-cng-datasets = "cng_datasets.cli:main"
-cng-convert-to-parquet = "cng_datasets.vector.convert_to_parquet:main"
+hexbuild = "hexbuild.cli:main"
+hexbuild-convert-to-parquet = "hexbuild.vector.convert_to_parquet:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["cng_datasets*"]
+include = ["hexbuild*"]
 
 [tool.setuptools.package-data]
-"cng_datasets.k8s.profiles" = ["*.yaml"]
+"hexbuild.k8s.profiles" = ["*.yaml"]
 
 [tool.black]
 line-length = 100

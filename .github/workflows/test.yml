@@ -17,7 +17,7 @@ jobs:
     
     - name: Install package and test dependencies
       run: |
-        uv pip install -e ".[dev,raster]"
+        uv pip install -e ".[dev,raster]" -e ./compat
 
     # rashid, the Portolan validator, in its own virtualenv: it needs rasterio,
     # pyproj and shapely, which the image builds against its one GDAL (#285),
@@ -31,7 +31,7 @@ jobs:
       env:
         RASHID: /opt/rashid/bin/rashid
       run: |
-        pytest tests/ -v --cov=cng_datasets --cov-report=term
+        pytest tests/ -v --cov=hexbuild --cov-report=term
     
     - name: Show test summary
       run: |
@@ -56,4 +56,4 @@ jobs:
     
     - name: Lint with ruff
       run: |
-        ruff check cng_datasets/ --select E,F,W --ignore E501
+        ruff check hexbuild/ compat/ --select E,F,W --ignore E501

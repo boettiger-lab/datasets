@@ -1,6 +1,6 @@
 # Documentation
 
-This directory contains the Sphinx documentation for the CNG Datasets toolkit.
+This directory contains the Sphinx documentation for the hexbuild toolkit.
 
 ## Building Locally
 
@@ -87,7 +87,7 @@ This is a note admonition.
 ## Code Examples
 
 \`\`\`python
-from cng_datasets.vector import H3VectorProcessor
+from hexbuild.vector import H3VectorProcessor
 \`\`\`
 ```
 

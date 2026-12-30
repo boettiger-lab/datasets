@@ -20,7 +20,7 @@ def _tippecanoe_threads() -> str:
     itself from the node's cores, and on a 256-core node its shard count is
     not a power of 2 and it aborts, which failed a test on one NRP node (#421)."""
     try:
-        from cng_datasets.raster.cog import _cgroup_cpu_count
+        from hexbuild.raster.cog import _cgroup_cpu_count
         n = _cgroup_cpu_count() or 4
     except Exception:
         n = 4
@@ -45,7 +45,7 @@ def stub_source_introspection(request, monkeypatch):
     if request.node.get_closest_marker("realnetwork"):
         return
     try:
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
     except Exception:
         return
     # 5 matches the canonical test fixture (test-fixture.gpkg, 5 features), so

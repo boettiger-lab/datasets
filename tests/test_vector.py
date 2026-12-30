@@ -7,10 +7,10 @@ from pathlib import Path
 import os
 from unittest.mock import patch
 
-from cng_datasets.vector.h3_tiling import geom_to_h3_cells, setup_duckdb_connection, H3VectorProcessor, identify_id_column, parse_resolution_by_area
-from cng_datasets.vector.repartition import repartition_by_h0
-from cng_datasets.hex_checks import assert_h3_columns_unsigned
-from cng_datasets.storage.s3 import configure_s3_credentials
+from hexbuild.vector.h3_tiling import geom_to_h3_cells, setup_duckdb_connection, H3VectorProcessor, identify_id_column, parse_resolution_by_area
+from hexbuild.vector.repartition import repartition_by_h0
+from hexbuild.hex_checks import assert_h3_columns_unsigned
+from hexbuild.storage.s3 import configure_s3_credentials
 
 
 class TestIDColumnIdentification:
@@ -1045,7 +1045,7 @@ class TestOversizedFeatureGuard:
     @pytest.mark.timeout(30)
     def test_spheroid_area_matches_a_known_answer(self):
         """A 1x1 degree box at the equator is 12,308 km2 at any longitude."""
-        from cng_datasets.vector.h3_tiling import _spheroid_area_m2_sql
+        from hexbuild.vector.h3_tiling import _spheroid_area_m2_sql
         con = setup_duckdb_connection()
         for lon in (10, 100, -150):
             box = (f"ST_GeomFromText('POLYGON(({lon} 0,{lon + 1} 0,"
@@ -1285,7 +1285,7 @@ class TestLongitudesBeyond180:
     def test_features_in_range_are_unchanged(self):
         """The cut applies only beyond +-180: a feature ending exactly on 180
         and an ordinary one come back as written."""
-        from cng_datasets.vector.h3_tiling import _wrap_lon_sql
+        from hexbuild.vector.h3_tiling import _wrap_lon_sql
         con = setup_duckdb_connection()
         for wkt in ["LINESTRING (179 0, 180 1)", "POLYGON ((0 0, 1 0, 1 1, 0 0))",
                     "MULTIPOLYGON (((179 0, 180 0, 180 1, 179 0)), ((-180 0, -179 0, -180 1, -180 0)))"]:
@@ -1297,7 +1297,7 @@ class TestLongitudesBeyond180:
 
     @pytest.mark.timeout(60)
     def test_crossing_line_is_split_at_180(self):
-        from cng_datasets.vector.h3_tiling import _wrap_lon_sql
+        from hexbuild.vector.h3_tiling import _wrap_lon_sql
         con = setup_duckdb_connection()
         g = "ST_GeomFromText('LINESTRING (179.7 -12.9, 180.3 -13.4)')"
         kind, xmin, xmax, n = con.execute(
@@ -2240,8 +2240,8 @@ class TestVectorDuckDBMemoryLimit:
     def test_hex_job_emits_85_percent_of_the_pod(self, mocker):
         import yaml
         from pathlib import Path
-        from cng_datasets.k8s.workflows import generate_dataset_workflow
-        mocker.patch('cng_datasets.k8s.workflows._count_source_features',
+        from hexbuild.k8s.workflows import generate_dataset_workflow
+        mocker.patch('hexbuild.k8s.workflows._count_source_features',
                      return_value=5000)
         with tempfile.TemporaryDirectory() as tmpdir:
             generate_dataset_workflow(
@@ -2282,7 +2282,7 @@ class TestPolygonPieces:
 
     def _cells(self, monkeypatch, wkt, res, max_cells=None, max_work=None):
         """(rows the polyfill emits, their cells, H3's fill of the whole part)."""
-        from cng_datasets.vector import h3_tiling
+        from hexbuild.vector import h3_tiling
         if max_cells is not None:
             monkeypatch.setattr(h3_tiling, "_PIECE_MAX_CELLS", max_cells)
         if max_work is not None:
@@ -2341,7 +2341,7 @@ class TestPolygonPieces:
     def test_chunk_output_is_unchanged_by_cutting(self, monkeypatch, by_area):
         """End to end through both passes: same rows, no duplicates, and the
         sub-cell fallback (#104) still applies to a small feature."""
-        from cng_datasets.vector import h3_tiling
+        from hexbuild.vector import h3_tiling
         with tempfile.TemporaryDirectory() as tmpdir:
             src = f"{tmpdir}/src.parquet"
             con = setup_duckdb_connection()
@@ -2385,7 +2385,7 @@ class TestPass1RowGroups:
     def test_cell_lists_span_row_groups_and_all_reach_pass_2(self, monkeypatch, tmp_path):
         monkeypatch.setenv('AWS_ACCESS_KEY_ID', '')
         monkeypatch.setenv('AWS_SECRET_ACCESS_KEY', '')
-        from cng_datasets.vector import h3_tiling
+        from hexbuild.vector import h3_tiling
         monkeypatch.setattr(h3_tiling, "_PIECE_MAX_CELLS", 1_000)
         monkeypatch.setattr(h3_tiling, "_PASS1_ROW_GROUP_BYTES", "64KB")
         box = "POLYGON((10 44, 11 44, 11 45, 10 45, 10 44))"
@@ -2592,7 +2592,7 @@ class TestRepartitionSortRanges:
             assert not os.path.exists(f"{tmpdir}/out/h0={self.H0S[1]}")
 
     def test_default_range_scales_with_memory(self):
-        from cng_datasets.vector.repartition import default_sort_range_rows
+        from hexbuild.vector.repartition import default_sort_range_rows
         assert default_sort_range_rows(None) == 50_000_000
         assert default_sort_range_rows("40GiB") == 50_000_000
         assert default_sort_range_rows("80GiB") == 50_000_000
@@ -2603,7 +2603,7 @@ class TestRepartitionThreads:
     """DuckDB's threads follow the pod, not the host (#339)."""
 
     def test_cpu_request_sets_threads(self, monkeypatch):
-        from cng_datasets.vector.repartition import repartition_threads
+        from hexbuild.vector.repartition import repartition_threads
         con = duckdb.connect()
         monkeypatch.setenv("CNG_POD_CPU", "4")
         assert repartition_threads(con) == 4
@@ -2611,8 +2611,8 @@ class TestRepartitionThreads:
         assert repartition_threads(con) == 2
 
     def test_unknown_cpu_is_capped(self, monkeypatch):
-        import cng_datasets.h3_chunks as h3c
-        from cng_datasets.vector.repartition import repartition_threads, UNKNOWN_CPU_THREADS
+        import hexbuild.h3_chunks as h3c
+        from hexbuild.vector.repartition import repartition_threads, UNKNOWN_CPU_THREADS
         monkeypatch.delenv("CNG_POD_CPU", raising=False)
         monkeypatch.setattr(h3c, "_cpu_request", lambda: None)
         con = duckdb.connect()
@@ -2623,8 +2623,8 @@ class TestRepartitionThreads:
 
     def test_generated_manifest_states_the_cpu(self):
         import yaml
-        from cng_datasets.k8s import K8sJobManager
-        from cng_datasets.k8s.workflows import _generate_repartition_job
+        from hexbuild.k8s import K8sJobManager
+        from hexbuild.k8s.workflows import _generate_repartition_job
         with tempfile.TemporaryDirectory() as tmpdir:
             _generate_repartition_job(K8sJobManager(namespace="geo-workflows"), "ds", "b",
                                       Path(tmpdir), None)

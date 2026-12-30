@@ -17,10 +17,10 @@ from pathlib import Path
 import duckdb
 import pytest
 
-import cng_datasets
-from cng_datasets.k8s.armada import _plan_chunk_count
-from cng_datasets.storage.s3 import DEFAULT_S3_ENDPOINT, s3_endpoint
-from cng_datasets.vector import convert_to_parquet as ctp
+import hexbuild
+from hexbuild.k8s.armada import _plan_chunk_count
+from hexbuild.storage.s3 import DEFAULT_S3_ENDPOINT, s3_endpoint
+from hexbuild.vector import convert_to_parquet as ctp
 
 S3_ENV = ("AWS_S3_ENDPOINT", "AWS_PUBLIC_ENDPOINT", "AWS_HTTPS",
           "AWS_VIRTUAL_HOSTING", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
@@ -165,7 +165,7 @@ def test_every_duckdb_connection_scopes_its_s3_secret():
     own secret with an ENDPOINT, or say on the connect line, after
     ``# s3-secret:``, why it needs none.
     """
-    root = Path(cng_datasets.__file__).parent
+    root = Path(hexbuild.__file__).parent
     missing = []
     for path in sorted(root.rglob("*.py")):
         text = path.read_text()

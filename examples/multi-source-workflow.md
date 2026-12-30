@@ -1,6 +1,6 @@
 # Multiple Source Files Workflow
 
-The `cng-datasets` workflow now supports processing multiple source files that will be merged together into a single dataset.
+The `hexbuild` workflow now supports processing multiple source files that will be merged together into a single dataset.
 
 ## Use Cases
 
@@ -15,7 +15,7 @@ The `cng-datasets` workflow now supports processing multiple source files that w
 #### Multiple Source Files with Workflow
 
 ```bash
-cng-datasets workflow \
+hexbuild workflow \
   --dataset my-merged-dataset \
   --source-url https://example.com/region1.shp \
   --source-url https://example.com/region2.shp \
@@ -31,7 +31,7 @@ cng-datasets workflow \
 #### Direct Conversion
 
 ```bash
-cng-convert-to-parquet \
+hexbuild-convert-to-parquet \
   https://example.com/source1.shp \
   https://example.com/source2.shp \
   https://example.com/source3.shp \
@@ -63,7 +63,7 @@ cng-convert-to-parquet \
 HydroBasins provides data by continent. To create a global dataset:
 
 ```bash
-cng-datasets workflow \
+hexbuild workflow \
   --dataset hydrobasins-global-level04 \
   --source-url https://data.hydrosheds.org/africa/level04.shp \
   --source-url https://data.hydrosheds.org/asia/level04.shp \
@@ -80,7 +80,7 @@ cng-datasets workflow \
 Combining protected areas from different US states:
 
 ```bash
-cng-datasets workflow \
+hexbuild workflow \
   --dataset western-states-protected-areas \
   --source-url s3://my-data/california-pas.shp \
   --source-url s3://my-data/oregon-pas.shp \

@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for your interest in contributing to the CNG Datasets toolkit!
+Thank you for your interest in contributing to the hexbuild toolkit!
 
 ## Development Setup
 
@@ -25,7 +25,7 @@ A plain virtualenv works for the pure-Python parts, but raster tests need a syst
 CI runs ruff on every pull request and the check is blocking:
 
 ```bash
-ruff check cng_datasets/ --select E,F,W --ignore E501
+ruff check hexbuild/ --select E,F,W --ignore E501
 ```
 
 ## Testing
@@ -37,7 +37,7 @@ Run tests with pytest:
 pytest
 
 # Run with coverage
-pytest --cov=cng_datasets
+pytest --cov=hexbuild
 
 # Run specific test file
 pytest tests/test_vector.py
@@ -58,7 +58,7 @@ Example:
 
 ```python
 import pytest
-from cng_datasets.vector import H3VectorProcessor
+from hexbuild.vector import H3VectorProcessor
 
 def test_processor_validates_resolution():
     with pytest.raises(ValueError):
@@ -129,8 +129,8 @@ git checkout -b feature/my-feature
 
 ```bash
 pytest
-black cng_datasets/
-ruff check cng_datasets/
+black hexbuild/
+ruff check hexbuild/
 ```
 
 4. **Commit your changes:**

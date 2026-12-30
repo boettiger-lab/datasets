@@ -2,7 +2,7 @@
 
 Portolan asks every single-file asset for ``file:size`` and ``file:checksum``
 (PORTO-CORE-028), the checksum as a multihash (PORTO-CORE-029), and its data
-pass checks both against the bytes (PORTO-CORE-030). cng-datasets does not
+pass checks both against the bytes (PORTO-CORE-030). hexbuild does not
 write STAC; data-workflows does. So the workflow's last step writes one JSON
 per dataset that a STAC author merges into the assets:
 
@@ -10,7 +10,7 @@ per dataset that a STAC author merges into the assets:
 
     {
       "bucket": "public-census",
-      "generator": "cng-datasets 0.15.0",
+      "generator": "hexbuild 0.15.0",
       "created": "2026-11-18T20:00:00Z",
       "files": {
         "census-2024/county.parquet": {"file:size": 1234, "file:checksum": "1220...",
@@ -218,7 +218,7 @@ def compute_checksums(targets: List[str], workers: int = DEFAULT_WORKERS,
 
     from .. import __version__
     doc = {
-        "generator": f"cng-datasets {__version__}",
+        "generator": f"hexbuild {__version__}",
         "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "files": files,
     }

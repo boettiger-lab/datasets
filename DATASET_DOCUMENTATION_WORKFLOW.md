@@ -27,9 +27,9 @@ path, `http(s)://`, or `s3://` — only the header + metadata blob are fetched):
 
 ```bash
 # Ready-to-paste STAC table:columns (name + type) for what's actually in the tiles
-cng-datasets pmtiles-columns https://s3-west.nrp-nautilus.io/public-<dataset>/<file>.pmtiles
+hexbuild pmtiles-columns https://s3-west.nrp-nautilus.io/public-<dataset>/<file>.pmtiles
 # Full PMTiles metadata (vector_layers, zoom range, ...)
-cng-datasets pmtiles-columns <file>.pmtiles --full-metadata
+hexbuild pmtiles-columns <file>.pmtiles --full-metadata
 ```
 
 Use this field list for the PMTiles asset's `table:columns` in step 4B so it

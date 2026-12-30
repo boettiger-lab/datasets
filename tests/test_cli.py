@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 import sys
 
-from cng_datasets.cli import main
+from hexbuild.cli import main
 
 
 class TestCLI:
@@ -19,7 +19,7 @@ class TestCLI:
         """Test workflow generation via CLI."""
         with tempfile.TemporaryDirectory() as tmpdir:
             test_args = [
-                "cng-datasets",
+                "hexbuild",
                 "workflow",
                 "--dataset", "test-ds",
                 "--source-url", "https://dsl.richmond.edu/panorama/redlining/static/mappinginequality.gpkg",
@@ -45,7 +45,7 @@ class TestCLI:
             
             # Use --cmd instead of --command to avoid conflict with subparser
             test_args = [
-                "cng-datasets",
+                "hexbuild",
                 "k8s",
                 "--job-name", "test-job",
                 "--output", str(output_file),
@@ -65,7 +65,7 @@ class TestCLI:
             output_file = Path(tmpdir) / "chunked.yaml"
             
             test_args = [
-                "cng-datasets",
+                "hexbuild",
                 "k8s",
                 "--job-name", "chunked-job",
                 "--output", str(output_file),
@@ -88,7 +88,7 @@ class TestCLI:
     @pytest.mark.timeout(5)
     def test_no_command_shows_help(self):
         """Test that running with no command shows help."""
-        test_args = ["cng-datasets"]
+        test_args = ["hexbuild"]
         
         with patch.object(sys, 'argv', test_args):
             with pytest.raises(SystemExit):
@@ -99,7 +99,7 @@ class TestCLI:
         """Test workflow command with default values."""
         with tempfile.TemporaryDirectory() as tmpdir:
             test_args = [
-                "cng-datasets",
+                "hexbuild",
                 "workflow",
                 "--dataset", "test",
                 "--source-url", "https://dsl.richmond.edu/panorama/redlining/static/mappinginequality.gpkg",
@@ -125,7 +125,7 @@ class TestCLI:
         """Test that workflow command creates convert-job.yaml and workflow.yaml files."""
         with tempfile.TemporaryDirectory() as tmpdir:
             test_args = [
-                "cng-datasets",
+                "hexbuild",
                 "workflow",
                 "--dataset", "test-dataset",
                 "--source-url", "https://example.com/data.gpkg",
@@ -149,7 +149,7 @@ class TestCLIHelp:
     @pytest.mark.timeout(5)
     def test_main_help(self):
         """Test main help command."""
-        test_args = ["cng-datasets", "--help"]
+        test_args = ["hexbuild", "--help"]
         
         with patch.object(sys, 'argv', test_args):
             with pytest.raises(SystemExit) as exc_info:
@@ -160,7 +160,7 @@ class TestCLIHelp:
     @pytest.mark.timeout(5)
     def test_workflow_help(self):
         """Test workflow subcommand help."""
-        test_args = ["cng-datasets", "workflow", "--help"]
+        test_args = ["hexbuild", "workflow", "--help"]
         
         with patch.object(sys, 'argv', test_args):
             with pytest.raises(SystemExit) as exc_info:
@@ -170,7 +170,7 @@ class TestCLIHelp:
     @pytest.mark.timeout(5)
     def test_k8s_help(self):
         """Test k8s subcommand help."""
-        test_args = ["cng-datasets", "k8s", "--help"]
+        test_args = ["hexbuild", "k8s", "--help"]
         
         with patch.object(sys, 'argv', test_args):
             with pytest.raises(SystemExit) as exc_info:
@@ -185,7 +185,7 @@ class TestCLIValidation:
     def test_workflow_missing_required(self):
         """Test workflow command with missing required arguments."""
         test_args = [
-            "cng-datasets",
+            "hexbuild",
             "workflow",
             "--dataset", "test"
             # Missing source-url and bucket
@@ -199,7 +199,7 @@ class TestCLIValidation:
     def test_k8s_missing_required(self):
         """Test k8s command with missing required arguments."""
         test_args = [
-            "cng-datasets",
+            "hexbuild",
             "k8s",
             "--job-name", "test"
             # Missing command
@@ -225,14 +225,14 @@ class TestH0SubsetFlag:
             captured.update(kwargs)
 
         test_args = [
-            "cng-datasets", "raster-workflow",
+            "hexbuild", "raster-workflow",
             "--dataset", "cli-h0",
             "--source-url", "https://example.com/x-cog.tif",
             "--bucket", "test-bucket",
             "--h0-subset", "12,14, 20 ,50,71,78",
             "--output-dir", str(tmp_path),
         ]
-        with patch("cng_datasets.k8s.generate_raster_workflow", fake_generate):
+        with patch("hexbuild.k8s.generate_raster_workflow", fake_generate):
             with patch.object(sys, 'argv', test_args):
                 main()
 
@@ -246,13 +246,13 @@ class TestH0SubsetFlag:
             captured.update(kwargs)
 
         test_args = [
-            "cng-datasets", "raster-workflow",
+            "hexbuild", "raster-workflow",
             "--dataset", "cli-h0",
             "--source-url", "https://example.com/x-cog.tif",
             "--bucket", "test-bucket",
             "--output-dir", str(tmp_path),
         ]
-        with patch("cng_datasets.k8s.generate_raster_workflow", fake_generate):
+        with patch("hexbuild.k8s.generate_raster_workflow", fake_generate):
             with patch.object(sys, 'argv', test_args):
                 main()
 
@@ -283,15 +283,15 @@ class TestH0CellsFlag:
             return positions
 
         test_args = [
-            "cng-datasets", "raster-workflow",
+            "hexbuild", "raster-workflow",
             "--dataset", "cli-h0c",
             "--source-url", "https://example.com/x-cog.tif",
             "--bucket", "test-bucket",
             "--output-dir", str(tmp_path),
             *flags,
         ]
-        with patch("cng_datasets.raster.cog.h0_positions_for_base_cells", fake_resolve):
-            with patch("cng_datasets.k8s.generate_raster_workflow", fake_generate):
+        with patch("hexbuild.raster.cog.h0_positions_for_base_cells", fake_resolve):
+            with patch("hexbuild.k8s.generate_raster_workflow", fake_generate):
                 with patch.object(sys, 'argv', test_args):
                     main()
         return captured
@@ -328,14 +328,14 @@ class TestH0CellsFlag:
             raise SystemExit(0)
 
         test_args = [
-            "cng-datasets", "raster",
+            "hexbuild", "raster",
             "--input", "https://example.com/x-cog.tif",
             "--output-parquet", str(tmp_path),
             "--h0-cells", "9,19,20,21,34,36",
         ]
-        with patch("cng_datasets.raster.cog.h0_positions_for_base_cells",
+        with patch("hexbuild.raster.cog.h0_positions_for_base_cells",
                    lambda cells, *a, **k: [12, 14, 20, 50, 71, 78]):
-            with patch("cng_datasets.raster.RasterProcessor", fake_processor):
+            with patch("hexbuild.raster.RasterProcessor", fake_processor):
                 with patch.object(sys, 'argv', test_args):
                     with pytest.raises(SystemExit):
                         main()
@@ -349,14 +349,14 @@ class TestHexSizingFlags:
     def _captured(self, tmp_path, *extra):
         captured = {}
         test_args = [
-            "cng-datasets", "raster-workflow",
+            "hexbuild", "raster-workflow",
             "--dataset", "cli-hex",
             "--source-url", "https://example.com/x-cog.tif",
             "--bucket", "test-bucket",
             "--output-dir", str(tmp_path),
             *extra,
         ]
-        with patch("cng_datasets.k8s.generate_raster_workflow",
+        with patch("hexbuild.k8s.generate_raster_workflow",
                    lambda **kwargs: captured.update(kwargs)):
             with patch.object(sys, 'argv', test_args):
                 main()
@@ -391,14 +391,14 @@ class TestWorkflowChunkSize:
     def _captured(self, tmp_path, *extra):
         captured = {}
         test_args = [
-            "cng-datasets", "workflow",
+            "hexbuild", "workflow",
             "--dataset", "cli-chunk",
             "--source-url", "https://example.com/ecoregions.gdb",
             "--bucket", "test-bucket",
             "--output-dir", str(tmp_path),
             *extra,
         ]
-        with patch("cng_datasets.k8s.generate_dataset_workflow",
+        with patch("hexbuild.k8s.generate_dataset_workflow",
                    lambda **kwargs: captured.update(kwargs)):
             with patch.object(sys, 'argv', test_args):
                 main()
@@ -425,9 +425,9 @@ class TestConvertFlagsFromWorkflow:
 
     def _convert_cmd(self, tmp_path, monkeypatch, *extra):
         import yaml
-        import cng_datasets.k8s.workflows as wf
+        import hexbuild.k8s.workflows as wf
         monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
-        test_args = ["cng-datasets", "workflow", "--dataset", "flags-ds",
+        test_args = ["hexbuild", "workflow", "--dataset", "flags-ds",
                      "--source-url", "https://example.com/points.gpkg",
                      "--bucket", "b", "--output-dir", str(tmp_path),
                      "--h3-resolution", "10", *extra]
@@ -458,10 +458,10 @@ class TestSingleJobNamespace:
         import yaml
         out = tmp_path / "job.yaml"
         if command == "k8s":
-            args = ["cng-datasets", "k8s", "--job-name", "j", "--output", str(out),
+            args = ["hexbuild", "k8s", "--job-name", "j", "--output", str(out),
                     *extra, "--cmd", "echo", "hi"]
         else:
-            args = ["cng-datasets", "sync-job", "--job-name", "j", "--output", str(out),
+            args = ["hexbuild", "sync-job", "--job-name", "j", "--output", str(out),
                     "--source", "nrp:a/b", "--destination", "aws:c/d", *extra]
         with patch.object(sys, "argv", args):
             main()
@@ -470,7 +470,7 @@ class TestSingleJobNamespace:
     @pytest.mark.timeout(5)
     @pytest.mark.parametrize("command", ["k8s", "sync-job"])
     def test_default_matches_the_workflow_generators(self, tmp_path, command):
-        from cng_datasets.k8s import ClusterConfig
+        from hexbuild.k8s import ClusterConfig
         assert self._namespace(tmp_path, command) == ClusterConfig().namespace == "geo-workflows"
 
     @pytest.mark.timeout(5)
@@ -488,12 +488,12 @@ class TestMergeChunksUsageFlags:
 
     @pytest.mark.timeout(5)
     def test_flags_reach_the_merge(self):
-        args = ["cng-datasets", "merge-chunks", "--chunks-dir", "s3://b/ds/hex-chunks",
+        args = ["hexbuild", "merge-chunks", "--chunks-dir", "s3://b/ds/hex-chunks",
                 "--output-dir", "s3://b/ds/hex", "--expect-chunks", "3",
                 "--usage-out", "s3://b/ds.usage.json",
                 "--build-shape", '{"workflow": "raster", "h3_resolution": 8}']
         with patch.object(sys, "argv", args), \
-                patch("cng_datasets.raster.merge.merge_raster_chunks") as merge:
+                patch("hexbuild.raster.merge.merge_raster_chunks") as merge:
             main()
         kwargs = merge.call_args.kwargs
         assert kwargs["usage_out"] == "s3://b/ds.usage.json"

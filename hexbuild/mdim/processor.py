@@ -2,7 +2,7 @@
 (time, lat, lon) cube → H3 hex partitions (issue #181).
 
 One chunk — an h0 cell, or a sub-h0 cell at --chunk-resolution — per call, the
-same unit of work and output layout as `cng-datasets raster`, so the workflow
+same unit of work and output layout as `hexbuild raster`, so the workflow
 generator, `merge-chunks` and every consumer treat the two alike.
 
 Two ways to put pixels into cells, chosen by comparing their sizes:
@@ -91,7 +91,7 @@ class MdimProcessor:
             raise ValueError(
                 "--hex-resampling sum is refused for mdim: neither placement is "
                 "area-weighted, so a summed extensive variable would be wrong. "
-                "Write the slice to a COG and use `cng-datasets raster` "
+                "Write the slice to a COG and use `hexbuild raster` "
                 "(exact-extract), which conserves mass.")
         if hex_resampling not in VALID_REDUCERS:
             raise ValueError(f"--hex-resampling must be one of {VALID_REDUCERS}, got {hex_resampling!r}")

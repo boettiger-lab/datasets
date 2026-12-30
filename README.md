@@ -1,4 +1,4 @@
-# cng-datasets
+# hexbuild
 
 [![DOI](https://zenodo.org/badge/921944685.svg)](https://zenodo.org/badge/latestdoi/921944685)
 
@@ -16,12 +16,14 @@ Tools for converting large geospatial datasets into cloud-native formats indexed
 1. **The Python API** converts vector, raster and multidimensional data to H3 hex Parquet directly. It suits a small import, or a large single machine, with no orchestration at all.
 2. **The CLI** generates Kubernetes jobs that run the same Python code at scale on a cluster. You run one command locally, it writes the job YAML, and the cluster does the processing.
 
+This package was called `cng-datasets` until December 2026. The old package, command and module names still work; see [`compat/`](compat/README.md).
+
 Full documentation, including the API reference, is at **https://schmidtdse.github.io/hexbuild/**.
 
 ## Installation
 
 ```bash
-pip install cng-datasets
+pip install hexbuild
 ```
 
 Or from source:
@@ -35,8 +37,8 @@ pip install -e "."
 ### Vector to H3
 
 ```python
-from cng_datasets.vector import H3VectorProcessor, repartition_by_h0
-from cng_datasets.vector.convert_to_parquet import convert_to_parquet
+from hexbuild.vector import H3VectorProcessor, repartition_by_h0
+from hexbuild.vector.convert_to_parquet import convert_to_parquet
 
 # Source (any GDAL-readable vector) to GeoParquet in EPSG:4326, with a _cng_fid id column
 convert_to_parquet("https://example.com/parks.gpkg", "parks.parquet")
@@ -56,7 +58,7 @@ repartition_by_h0("parks/chunks", "parks/hex", source_parquet="parks.parquet")
 ### Raster to H3
 
 ```python
-from cng_datasets.raster import RasterProcessor
+from hexbuild.raster import RasterProcessor
 
 processor = RasterProcessor(
     input_path="https://example.com/wetlands.tif",
@@ -70,7 +72,7 @@ processor.create_cog()
 processor.process_all_h0_regions()   # writes wetlands/hex/h0=<cell>/data_0.parquet
 ```
 
-Inputs and outputs may be local paths or `s3://` URLs. See the [API reference](https://schmidtdse.github.io/hexbuild/api_reference.html) for every option, and `cng_datasets.mdim` for NetCDF and Zarr cubes.
+Inputs and outputs may be local paths or `s3://` URLs. See the [API reference](https://schmidtdse.github.io/hexbuild/api_reference.html) for every option, and `hexbuild.mdim` for NetCDF and Zarr cubes.
 
 ## Kubernetes Usage
 
@@ -78,7 +80,7 @@ Inputs and outputs may be local paths or `s3://` URLs. See the [API reference](h
 ### Generate a vector processing pipeline
 
 ```bash
-cng-datasets workflow \
+hexbuild workflow \
   --dataset cpad-2024 \
   --source-url https://example.com/cpad.gdb \
   --bucket public-cpad \
@@ -104,7 +106,7 @@ Jobs run in the `geo-workflows` namespace unless `--namespace` or `--profile` sa
 **Multiple sources:** Add `--source-url` multiple times to merge datasets:
 
 ```bash
-cng-datasets workflow \
+hexbuild workflow \
   --dataset merged-regions \
   --source-url https://example.com/region1.shp \
   --source-url https://example.com/region2.shp \
@@ -124,7 +126,7 @@ The workflow orchestrator runs steps sequentially, launching pmtiles and hex in 
 ### Generate a raster processing pipeline
 
 ```bash
-cng-datasets raster-workflow \
+hexbuild raster-workflow \
   --dataset wetlands-cog \
   --source-url https://example.com/wetlands.tif \
   --bucket public-wetlands
@@ -139,8 +141,8 @@ For GeoDatabase or GeoPackage files with multiple layers, run one workflow per l
 ogrinfo /vsicurl/https://example.com/data.gdb
 
 # Process each layer separately
-cng-datasets workflow --dataset mydata/layer-a --layer LayerA ...
-cng-datasets workflow --dataset mydata/layer-b --layer LayerB ...
+hexbuild workflow --dataset mydata/layer-a --layer LayerA ...
+hexbuild workflow --dataset mydata/layer-b --layer LayerB ...
 ```
 
 The `/` in `--dataset` creates nested S3 paths (e.g., `mydata/layer-a.parquet`) while using hyphens for k8s resource names.
@@ -149,23 +151,23 @@ The `/` in `--dataset` creates nested S3 paths (e.g., `mydata/layer-a.parquet`) 
 
 | Command | Purpose |
 |---------|---------|
-| `cng-datasets workflow` | Generate vector processing k8s pipeline |
-| `cng-datasets raster-workflow` | Generate raster processing k8s pipeline (`--years` for an annual series) |
-| `cng-datasets mdim-workflow` | Generate a NetCDF/Zarr cube processing k8s pipeline |
-| `cng-datasets sync-job` | Generate a job that syncs a bucket to another provider with rclone |
-| `cng-datasets storage setup-bucket` | Create and configure an S3 bucket |
-| `cng-convert-to-parquet` | Convert vector data to GeoParquet |
-| `cng-datasets vector-plan` | Plan hex chunks by estimated H3 cells (used inside k8s pods) |
-| `cng-datasets vector` | Run H3 hex tiling (used inside k8s pods) |
-| `cng-datasets mdim` | Run cube H3 tiling (used inside k8s pods) |
-| `cng-datasets raster` | Run raster H3 tiling (used inside k8s pods) |
-| `cng-datasets repartition` | Consolidate hex chunks (used inside k8s pods) |
-| `cng-datasets merge-chunks` | Consolidate sub-h0 raster hex chunks (used inside k8s pods) |
-| `cng-datasets gapfill` | Re-run the sub-h0 chunks that never completed (Armada backend) |
+| `hexbuild workflow` | Generate vector processing k8s pipeline |
+| `hexbuild raster-workflow` | Generate raster processing k8s pipeline (`--years` for an annual series) |
+| `hexbuild mdim-workflow` | Generate a NetCDF/Zarr cube processing k8s pipeline |
+| `hexbuild sync-job` | Generate a job that syncs a bucket to another provider with rclone |
+| `hexbuild storage setup-bucket` | Create and configure an S3 bucket |
+| `hexbuild-convert-to-parquet` | Convert vector data to GeoParquet |
+| `hexbuild vector-plan` | Plan hex chunks by estimated H3 cells (used inside k8s pods) |
+| `hexbuild vector` | Run H3 hex tiling (used inside k8s pods) |
+| `hexbuild mdim` | Run cube H3 tiling (used inside k8s pods) |
+| `hexbuild raster` | Run raster H3 tiling (used inside k8s pods) |
+| `hexbuild repartition` | Consolidate hex chunks (used inside k8s pods) |
+| `hexbuild merge-chunks` | Consolidate sub-h0 raster hex chunks (used inside k8s pods) |
+| `hexbuild gapfill` | Re-run the sub-h0 chunks that never completed (Armada backend) |
 
 Commands marked "used inside k8s pods" are called by the generated jobs — you don't run them directly.
 
-### `cng-datasets workflow` options
+### `hexbuild workflow` options
 
 ```
 --dataset NAME             Dataset name for S3 paths. Use / for hierarchy (e.g., "padus/fee").
@@ -197,7 +199,7 @@ Commands marked "used inside k8s pods" are called by the generated jobs — you 
 --backend BACKEND          k8s (default) | armada.
 ```
 
-### `cng-datasets raster-workflow` options
+### `hexbuild raster-workflow` options
 
 ```
 --dataset NAME             Dataset name for S3 paths. Use / for hierarchy.
@@ -283,13 +285,13 @@ Apache 2.0
 
 ## Citation
 
-If you use cng-datasets in your work, please cite it via its Zenodo archive.
+If you use hexbuild in your work, please cite it via its Zenodo archive.
 The DOI badge at the top of this README resolves to the latest release; each
 release also has its own version-specific DOI. Citation metadata (authors,
 title, funding) lives in [`.zenodo.json`](.zenodo.json) and is minted
 automatically by Zenodo on each GitHub release.
 
-> Boettiger, C., & Buhler, C. K. cng-datasets: A cloud-native toolkit for
+> Boettiger, C., & Buhler, C. K. hexbuild: A cloud-native toolkit for
 > processing large geospatial datasets on Kubernetes. Zenodo.
 > https://zenodo.org/badge/latestdoi/921944685
 

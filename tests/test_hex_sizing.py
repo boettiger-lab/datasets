@@ -8,8 +8,8 @@ right-sizing hex starved tippecanoe.
 import pytest
 import yaml
 
-import cng_datasets.k8s.workflows as wf
-from cng_datasets.k8s import generate_dataset_workflow
+import hexbuild.k8s.workflows as wf
+from hexbuild.k8s import generate_dataset_workflow
 
 FIXTURE_URL = "https://s3-west.nrp-nautilus.io/public-test/fixtures/test-fixture.gpkg"
 
@@ -76,10 +76,10 @@ def test_bad_hex_cpu_is_refused(tmp_path, bad):
 @pytest.mark.timeout(10)
 def test_cli_flags_reach_the_manifests(tmp_path, monkeypatch):
     import sys
-    from cng_datasets import cli
+    from hexbuild import cli
     out = tmp_path / "out"
     monkeypatch.setattr(sys, "argv", [
-        "cng-datasets", "workflow", "--dataset", "hex-ds", "--source-url", FIXTURE_URL,
+        "hexbuild", "workflow", "--dataset", "hex-ds", "--source-url", FIXTURE_URL,
         "--bucket", "b", "--h3-resolution", "10", "--hex-cpu", "1", "--hex-memory", "2Gi",
         "--plan-memory", "3Gi", "--pmtiles-memory", "16Gi", "--output-dir", str(out)])
     cli.main()
@@ -91,7 +91,7 @@ def test_cli_flags_reach_the_manifests(tmp_path, monkeypatch):
 @pytest.mark.timeout(60)
 @pytest.mark.parametrize("request_, threads", [("1", 1), ("2", 2), ("1500m", 2)])
 def test_duckdb_threads_follow_the_cpu_request(monkeypatch, request_, threads):
-    from cng_datasets.vector.h3_tiling import setup_duckdb_connection
+    from hexbuild.vector.h3_tiling import setup_duckdb_connection
     monkeypatch.setenv("CNG_POD_CPU", request_)
     con = setup_duckdb_connection()
     assert con.execute("SELECT current_setting('threads')").fetchone()[0] == threads

@@ -1,5 +1,5 @@
 """
-Tests for N-D cube → H3 hex (`cng-datasets mdim`, issue #181).
+Tests for N-D cube → H3 hex (`hexbuild mdim`, issue #181).
 
 Fixtures are small cubes written with GDAL's own multidimensional writer, as
 zarr and as netCDF, so the reader under test sees what it sees in production.
@@ -15,7 +15,7 @@ import pytest
 
 gdal = pytest.importorskip("osgeo.gdal")
 
-from cng_datasets.mdim.cftime import decode_cf_time, parse_units  # noqa: E402
+from hexbuild.mdim.cftime import decode_cf_time, parse_units  # noqa: E402
 
 H0 = 577199624117288959   # base cell 20: covers coastal California
 LAT0, LON0 = 37.0, -122.5  # fixture cubes sit here
@@ -89,7 +89,7 @@ def h0_grid(tmp_path):
 
 
 def processor(cube, variables, out, h0_grid, **kwargs):
-    from cng_datasets.mdim import MdimProcessor
+    from hexbuild.mdim import MdimProcessor
     return MdimProcessor(inputs=cube if isinstance(cube, list) else [cube],
                          variables=variables, output_parquet_path=str(out),
                          h0_grid_path=h0_grid, **kwargs)
@@ -100,7 +100,7 @@ def rows(path, cols="*", order="1, 2"):
 
 
 def h3con():
-    from cng_datasets.vector.h3_tiling import setup_duckdb_connection
+    from hexbuild.vector.h3_tiling import setup_duckdb_connection
     return setup_duckdb_connection()
 
 
@@ -153,7 +153,7 @@ class TestCFTime:
 class TestReader:
     @pytest.mark.parametrize("driver, ext", [("Zarr", ".zarr"), ("netCDF", ".nc")])
     def test_storage_order_and_nodata(self, tmp_path, driver, ext):
-        from cng_datasets.mdim import CubeSource
+        from hexbuild.mdim import CubeSource
         lat, lon = grid(4, 5, 0.1)
         v = field(lat, lon, 3)
         v[1, 2, 3] = -999.0
@@ -167,7 +167,7 @@ class TestReader:
         np.testing.assert_allclose(got, v, rtol=1e-6)
 
     def test_descending_lat_and_0_360_lon(self, tmp_path):
-        from cng_datasets.mdim import CubeSource
+        from hexbuild.mdim import CubeSource
         lat = np.array([38.0, 37.5, 37.0, 36.5])          # descending
         lon = np.array([237.0, 237.5, 238.0])             # 0-360
         path = make_cube(str(tmp_path / "d.zarr"), "Zarr", lat, lon, [0],
@@ -179,7 +179,7 @@ class TestReader:
         assert src.windows(36.9, 37.6, [(-123.1, -122.4)]) == [(1, 3, 0, 2)]
 
     def test_files_concatenate_along_time_and_must_share_the_grid(self, tmp_path):
-        from cng_datasets.mdim import CubeSource
+        from hexbuild.mdim import CubeSource
         lat, lon = grid(3, 3, 0.1)
         a = make_cube(str(tmp_path / "a.nc"), "netCDF", lat, lon, [0, 1], data={"v": field(lat, lon, 2)})
         b = make_cube(str(tmp_path / "b.nc"), "netCDF", lat, lon, [2, 3], data={"v": field(lat, lon, 2) + 1})
@@ -192,7 +192,7 @@ class TestReader:
             CubeSource([a, bad], ["v"])
 
     def test_scale_and_offset_are_applied(self, tmp_path):
-        from cng_datasets.mdim import CubeSource
+        from hexbuild.mdim import CubeSource
         lat, lon = grid(2, 2, 0.1)
         path = make_cube(str(tmp_path / "s.nc"), "netCDF", lat, lon, [0],
                          data={"v": np.full((1, 2, 2), 10.0)}, scale=0.5, offset=273.15)
@@ -201,7 +201,7 @@ class TestReader:
     @pytest.mark.parametrize("driver, ext", [("Zarr", ".zarr"), ("netCDF", ".nc")])
     def test_values_outside_cf_valid_range_are_nodata(self, tmp_path, driver, ext):
         """CF valid_min/valid_max are in stored units, before scale (#278)."""
-        from cng_datasets.mdim import CubeSource
+        from hexbuild.mdim import CubeSource
         lat, lon = grid(1, 4, 0.1)
         v = np.array([[[-5.0, 0.0, 100.0, 120.0]]])
         path = make_cube(str(tmp_path / f"r{ext}"), driver, lat, lon, [0], data={"v": v},
@@ -210,7 +210,7 @@ class TestReader:
         np.testing.assert_allclose(got, [[[np.nan, 0.0, 50.0, np.nan]]])
 
     def test_valid_range_attribute(self, tmp_path):
-        from cng_datasets.mdim import CubeSource
+        from hexbuild.mdim import CubeSource
         lat, lon = grid(1, 3, 0.1)
         path = make_cube(str(tmp_path / "vr.nc"), "netCDF", lat, lon, [0],
                          data={"v": np.array([[[-1.0, 3.0, 11.0]]])},
@@ -219,7 +219,7 @@ class TestReader:
         np.testing.assert_allclose(got, [[[np.nan, 3.0, np.nan]]])
 
     def test_untyped_dimensions_are_classified_by_name(self, tmp_path):
-        from cng_datasets.mdim import CubeSource
+        from hexbuild.mdim import CubeSource
         lat, lon = grid(2, 2, 0.1)
         path = make_cube(str(tmp_path / "u.zarr"), "Zarr", lat, lon, [0], data={"v": field(lat, lon, 1)},
                          typed_dims=False)
@@ -397,7 +397,7 @@ class TestMdimWorkflow:
 
     @pytest.mark.timeout(60)
     def test_generates_the_pipeline(self, tmp_path, cube):
-        from cng_datasets.k8s import generate_mdim_workflow
+        from hexbuild.k8s import generate_mdim_workflow
         out = tmp_path / "wf"
         generate_mdim_workflow("cube/loca", [cube], ["tas"], "b", output_dir=str(out),
                                h3_resolution=5, h0_subset=[50], time_agg="year",
@@ -421,13 +421,13 @@ class TestMdimWorkflow:
         for applied in re.findall(r"-f /yamls/(\S+\.yaml)", script):
             assert applied in shipped and (out / applied).exists(), applied
         checksums = self._load(out / "cube-loca-checksums.yaml")
-        assert ("cng-datasets checksums s3://b/cube/loca/hex/ --output s3://b/cube/loca.checksums.json"
+        assert ("hexbuild checksums s3://b/cube/loca/hex/ --output s3://b/cube/loca.checksums.json"
                 in checksums["spec"]["template"]["spec"]["containers"][0]["command"][2])
 
     @pytest.mark.timeout(60)
     def test_chunked_space_fan_out_is_opportunistic_on_nrp(self, tmp_path, cube):
         """Short chunked pods get NRP's short-unit class; h0 cells keep default (#395)."""
-        from cng_datasets.k8s import generate_mdim_workflow
+        from hexbuild.k8s import generate_mdim_workflow
         classes = {}
         for chunk_resolution in (0, 1):
             out = tmp_path / f"wf{chunk_resolution}"
@@ -444,15 +444,15 @@ class TestMdimWorkflow:
         import shlex
         import sys
         from unittest.mock import patch
-        from cng_datasets.cli import main
-        from cng_datasets.k8s import generate_mdim_workflow
+        from hexbuild.cli import main
+        from hexbuild.k8s import generate_mdim_workflow
         out = tmp_path / "wf"
         generate_mdim_workflow("cube/loca", [cube, cube], ["tas"], "b", output_dir=str(out),
                                h3_resolution=5, time_start="2000-01-01", placement="sample",
                                fan_out="space")
         _, cmd = self._hex_cmd(out)
-        line = cmd.split("cng-datasets mdim", 1)[1].replace("\\\n", " ")
-        argv = ["cng-datasets", "mdim"] + shlex.split(line.replace("${JOB_COMPLETION_INDEX}", "7"))
+        line = cmd.split("hexbuild mdim", 1)[1].replace("\\\n", " ")
+        argv = ["hexbuild", "mdim"] + shlex.split(line.replace("${JOB_COMPLETION_INDEX}", "7"))
         captured = {}
 
         class Fake:
@@ -462,7 +462,7 @@ class TestMdimWorkflow:
             def process_chunk(self, index):
                 captured["index"] = index
 
-        with patch("cng_datasets.mdim.MdimProcessor", Fake), patch.object(sys, "argv", argv):
+        with patch("hexbuild.mdim.MdimProcessor", Fake), patch.object(sys, "argv", argv):
             main()
         assert captured["inputs"] == [cube, cube]               # quoting survived
         assert captured["variables"] == ["tas"]
@@ -472,10 +472,10 @@ class TestMdimWorkflow:
 
     @pytest.mark.timeout(60)
     def test_sub_chunks_add_a_merge_step(self, tmp_path, cube, monkeypatch):
-        import cng_datasets.raster.cog as cog
+        import hexbuild.raster.cog as cog
         monkeypatch.setattr(cog, "enumerate_chunk_cells",
                             lambda res, h0_subset=None, **k: [(i, H0, 50) for i in range(7)])
-        from cng_datasets.k8s import generate_mdim_workflow
+        from hexbuild.k8s import generate_mdim_workflow
         out = tmp_path / "wf"
         generate_mdim_workflow("cube/loca", [cube], ["tas"], "b", output_dir=str(out),
                                h3_resolution=5, chunk_resolution=1, h0_subset=[50],
@@ -489,7 +489,7 @@ class TestMdimWorkflow:
 
     @pytest.mark.timeout(60)
     def test_bad_requests_fail_before_writing(self, tmp_path, cube):
-        from cng_datasets.k8s import generate_mdim_workflow
+        from hexbuild.k8s import generate_mdim_workflow
         for kwargs, match in (({"variables": ["nope"]}, "not in"),
                               ({"hex_resampling": "sum"}, "area-weighted")):
             out = tmp_path / f"wf-{match[:3]}"
@@ -504,10 +504,10 @@ class TestMdimWorkflow:
 # -- time fan-out (#267) --------------------------------------------------------
 
 def _run_pod_command(cmd, index):
-    """Run a generated hex pod script in real bash, with `cng-datasets` stubbed
+    """Run a generated hex pod script in real bash, with `hexbuild` stubbed
     to print its argv, and return that argv as the pod would have called it."""
     import subprocess
-    stub = 'cng-datasets() { printf "%s\\n" "$@"; }\n'
+    stub = 'hexbuild() { printf "%s\\n" "$@"; }\n'
     out = subprocess.run(["bash", "-c", stub + cmd], capture_output=True, text=True,
                          env={**os.environ, "JOB_COMPLETION_INDEX": str(index)})
     assert out.returncode == 0, out.stderr
@@ -535,7 +535,7 @@ class TestTimeFanOut:
                                                            ("year", 365, "noleap")])
     def test_time_units_then_merge_equal_the_spatial_fan_out(self, tmp_path, h0_grid,
                                                             time_agg, days, calendar):
-        from cng_datasets.raster.merge import merge_raster_chunks
+        from hexbuild.raster.merge import merge_raster_chunks
         paths = self._series(tmp_path, days=days, calendar=calendar)
         space = processor(paths, ["tas"], tmp_path / "space", h0_grid, h3_resolution=6,
                           time_agg=time_agg)
@@ -565,7 +565,7 @@ class TestTimeFanOut:
                           f"'{tmp_path}/c/_manifest/chunk-3.parquet'").fetchall() == [(3, False)]
 
     def test_units_split_only_between_keys(self):
-        from cng_datasets.k8s.workflows import _time_units
+        from hexbuild.k8s.workflows import _time_units
         t = decode_cf_time(np.arange(400), "days since 2000-01-01", "noleap")
         starts, ends = _time_units(t, "month", None, None, steps=40)
         assert all(s.endswith("-01") for s in starts)
@@ -593,8 +593,8 @@ class TestTimeFanOutWorkflow:
         import sys
         from unittest.mock import patch
         import yaml
-        from cng_datasets.cli import main
-        from cng_datasets.k8s import generate_mdim_workflow
+        from hexbuild.cli import main
+        from hexbuild.k8s import generate_mdim_workflow
         cubes = self._cubes(tmp_path, block=(1, 4, 6))          # one chunk = the whole grid
         out = tmp_path / "wf"
         generate_mdim_workflow("nex/tas", cubes, ["tas"], "b", output_dir=str(out),
@@ -614,8 +614,8 @@ class TestTimeFanOutWorkflow:
             def process_region(self, index):
                 calls["region"] = index
 
-        with patch("cng_datasets.mdim.MdimProcessor", Fake), \
-                patch.object(sys, "argv", ["cng-datasets"] + argv):
+        with patch("hexbuild.mdim.MdimProcessor", Fake), \
+                patch.object(sys, "argv", ["hexbuild"] + argv):
             main()
         assert calls["inputs"] == [cubes[2]] and calls["region"] == 2
         assert calls["h0_subset"] == [50] and calls["allow_empty_window"] is True
@@ -623,7 +623,7 @@ class TestTimeFanOutWorkflow:
 
     @pytest.mark.timeout(60)
     def test_auto_keeps_space_for_tiled_chunks(self, tmp_path):
-        from cng_datasets.k8s import generate_mdim_workflow
+        from hexbuild.k8s import generate_mdim_workflow
         cubes = self._cubes(tmp_path, block=(3, 2, 2))
         out = tmp_path / "wf"
         generate_mdim_workflow("nex/tas", cubes, ["tas"], "b", output_dir=str(out),
@@ -633,7 +633,7 @@ class TestTimeFanOutWorkflow:
 
     @pytest.mark.timeout(60)
     def test_a_single_input_is_split_into_time_windows(self, tmp_path):
-        from cng_datasets.k8s import generate_mdim_workflow
+        from hexbuild.k8s import generate_mdim_workflow
         lat, lon = grid(4, 6, 0.25)
         cube = make_cube(str(tmp_path / "one.nc"), "netCDF", lat, lon, np.arange(10),
                          data={"tas": field(lat, lon, 10)}, block=(1, 4, 6))
@@ -648,7 +648,7 @@ class TestTimeFanOutWorkflow:
         assert argv[argv.index("--unit-index") + 1] == "1"
 
     def test_chunk_resolution_is_refused_with_time(self, tmp_path):
-        from cng_datasets.k8s import generate_mdim_workflow
+        from hexbuild.k8s import generate_mdim_workflow
         cubes = self._cubes(tmp_path, block=(1, 4, 6))
         with pytest.raises(ValueError, match="spatial fan-out"):
             generate_mdim_workflow("nex/tas", cubes, ["tas"], "b", output_dir=str(tmp_path / "w"),

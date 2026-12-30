@@ -26,8 +26,8 @@ jobs:
       run: |
         changed=$(git diff --name-only "$BASE"..."$HEAD")
         echo "Changed files:"; echo "$changed" | sed 's/^/  /'
-        if ! echo "$changed" | grep -q '^cng_datasets/'; then
-          echo "No change under cng_datasets/, so no entry is needed."
+        if ! echo "$changed" | grep -qE '^(hexbuild|compat)/'; then
+          echo "No change under hexbuild/, so no entry is needed."
           exit 0
         fi
         added=$(git diff "$BASE"..."$HEAD" -- CHANGELOG.md | grep -c '^+[^+]' || true)
@@ -39,5 +39,5 @@ jobs:
           echo "No CHANGELOG entry, and the pull request is labelled no-changelog."
           exit 0
         fi
-        echo "::error file=CHANGELOG.md::This pull request changes cng_datasets/ but adds nothing to CHANGELOG.md. Add an entry under [Unreleased], or label the pull request no-changelog if it changes no behaviour."
+        echo "::error file=CHANGELOG.md::This pull request changes hexbuild/ but adds nothing to CHANGELOG.md. Add an entry under [Unreleased], or label the pull request no-changelog if it changes no behaviour."
         exit 1

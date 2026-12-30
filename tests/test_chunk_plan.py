@@ -7,14 +7,14 @@ import os
 import duckdb
 import pytest
 
-from cng_datasets.vector.chunk_plan import (
+from hexbuild.vector.chunk_plan import (
     cut_chunks,
     feature_cells_sql,
     plan_chunks,
     read_plan_chunk,
     run_plan,
 )
-from cng_datasets.vector.h3_tiling import H3VectorProcessor, setup_duckdb_connection
+from hexbuild.vector.h3_tiling import H3VectorProcessor, setup_duckdb_connection
 
 
 def _contiguous(plan, n_rows):

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from cng_datasets.storage.s3 import CORS_EXPOSE_HEADERS, S3Manager
+from hexbuild.storage.s3 import CORS_EXPOSE_HEADERS, S3Manager
 
 # Headers a browser must be allowed to read cross-origin for HTTP Range-based
 # rendering of PMTiles and COGs. Accept-Ranges/Content-Range are not
@@ -49,7 +49,7 @@ def test_s3manager_configure_cors_exposes_range_headers():
 @pytest.mark.timeout(5)
 def test_setup_public_bucket_exposes_range_headers(monkeypatch):
     """The aws-cli path (setup-bucket) must expose the range headers (#79, #87)."""
-    from cng_datasets.storage import setup_bucket
+    from hexbuild.storage import setup_bucket
 
     captured = {}
 
@@ -79,7 +79,7 @@ def test_setup_public_bucket_exposes_range_headers(monkeypatch):
 @pytest.mark.timeout(5)
 def test_both_paths_share_one_expose_header_list():
     """Both CORS code paths reference the same constant so they cannot drift."""
-    from cng_datasets.storage import setup_bucket
+    from hexbuild.storage import setup_bucket
 
     assert setup_bucket.CORS_EXPOSE_HEADERS is CORS_EXPOSE_HEADERS
 

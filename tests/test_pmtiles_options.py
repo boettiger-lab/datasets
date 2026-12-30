@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cng_datasets.k8s import generate_dataset_workflow
+from hexbuild.k8s import generate_dataset_workflow
 
 needs_tippecanoe = pytest.mark.skipif(
     not (shutil.which("tippecanoe") and shutil.which("tippecanoe-decode")),
@@ -24,7 +24,7 @@ needs_tippecanoe = pytest.mark.skipif(
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    import cng_datasets.k8s.workflows as wf
+    import hexbuild.k8s.workflows as wf
     monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
     monkeypatch.setattr(wf, "_detect_geometry_type", lambda *a, **k: "polygon")
 
@@ -122,8 +122,8 @@ class TestChunked:
 def test_cli_flags_reach_the_job(tmp_path):
     import sys
     from unittest.mock import patch
-    from cng_datasets.cli import main
-    argv = ["cng-datasets", "workflow", "--dataset", "parcels", "--source-url",
+    from hexbuild.cli import main
+    argv = ["hexbuild", "workflow", "--dataset", "parcels", "--source-url",
             "https://example.com/x.gpkg", "--bucket", "b", "--h3-resolution", "10",
             "--chunk-size", "1000", "--output-dir", str(tmp_path),
             "--pmtiles-max-zoom", "16", "--pmtiles-min-zoom", "14",
@@ -159,7 +159,7 @@ class TestLossless:
                     "geometry": {"type": "Point",
                                  "coordinates": [-122.27 + (i % 141) * 1e-5, 37.87 + (i // 141) * 1e-5]},
                 }) + "\n")
-        from cng_datasets.k8s.workflows import _TIPPECANOE_DROP_FLAGS, _TIPPECANOE_NO_DROP_FLAGS
+        from hexbuild.k8s.workflows import _TIPPECANOE_DROP_FLAGS, _TIPPECANOE_NO_DROP_FLAGS
         counts = {}
         for name, flags in (("drop", _TIPPECANOE_DROP_FLAGS), ("nodrop", _TIPPECANOE_NO_DROP_FLAGS)):
             out = tmp_path / f"{name}.pmtiles"

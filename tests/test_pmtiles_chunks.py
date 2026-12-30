@@ -16,14 +16,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cng_datasets.k8s import generate_dataset_workflow
-from cng_datasets.vector.pmtiles import (
+from hexbuild.k8s import generate_dataset_workflow
+from hexbuild.vector.pmtiles import (
     TILE_SIZE_LIMIT,
     iter_tile_sizes,
     oversized_tiles,
     tile_zoom,
 )
-from cng_datasets.vector.pmtiles_chunks import (
+from hexbuild.vector.pmtiles_chunks import (
     DEFAULT_SPLIT_ZOOM,
     chunk_bounds,
     overview_tolerance,
@@ -209,7 +209,7 @@ class TestExtractChunk:
         return con.execute(f"SELECT _cng_fid, ST_NPoints(geom) FROM '{path}'").fetchall()
 
     def test_writes_its_own_rows_in_file_order(self, lines_parquet, tmp_path):
-        from cng_datasets.vector.pmtiles_chunks import extract_chunk
+        from hexbuild.vector.pmtiles_chunks import extract_chunk
         out = tmp_path / "c.parquet"
         assert extract_chunk(str(lines_parquet), str(out), n_chunks=3, index=1) == 10
         import duckdb
@@ -222,14 +222,14 @@ class TestExtractChunk:
         assert all(n == 200 for _, n in rows)
 
     def test_simplify_drops_vertices_but_keeps_features(self, lines_parquet, tmp_path):
-        from cng_datasets.vector.pmtiles_chunks import extract_chunk
+        from hexbuild.vector.pmtiles_chunks import extract_chunk
         out = tmp_path / "o.parquet"
         assert extract_chunk(str(lines_parquet), str(out), simplify=0.01) == 30
         rows = self._read(out)
         assert len(rows) == 30 and all(n < 200 for _, n in rows)
 
     def test_an_empty_range_writes_nothing(self, lines_parquet, tmp_path):
-        from cng_datasets.vector.pmtiles_chunks import extract_chunk
+        from hexbuild.vector.pmtiles_chunks import extract_chunk
         out = tmp_path / "e.parquet"
         # 30 rows in 40 chunks: index 0 is rows 0..0, an empty range.
         assert extract_chunk(str(lines_parquet), str(out), n_chunks=40, index=0) == 0
@@ -240,7 +240,7 @@ class TestExtractChunk:
 
 @pytest.fixture
 def offline(monkeypatch):
-    import cng_datasets.k8s.workflows as wf
+    import hexbuild.k8s.workflows as wf
     monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 38_000_000)
     monkeypatch.setattr(wf, "_detect_geometry_type", lambda *a, **k: "polygon")
 
@@ -308,7 +308,7 @@ class TestChunkedWorkflow:
         merge = _script(_generate(tmp_path, pmtiles_chunks=4)["wet-nwi-pmtiles-merge.yaml"])
         join = next(ln for ln in merge.splitlines() if ln.startswith("tile-join "))
         assert " -pk " in join
-        assert merge.index("tile-join ") < merge.index("cng-datasets pmtiles-check")
+        assert merge.index("tile-join ") < merge.index("hexbuild pmtiles-check")
         assert merge.index("pmtiles-check") < merge.index("rclone purge")
 
     def test_merge_refuses_a_missing_part(self, tmp_path):

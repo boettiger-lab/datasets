@@ -11,8 +11,8 @@ import duckdb
 import pyarrow.parquet as pq
 import pytest
 
-from cng_datasets.vector.convert_to_parquet import write_with_duckdb
-from cng_datasets.vector.geoparquet import (
+from hexbuild.vector.convert_to_parquet import write_with_duckdb
+from hexbuild.vector.geoparquet import (
     covering_columns,
     crs_projjson,
     plan_covering,
@@ -146,7 +146,7 @@ class TestCoveringStaysInTheGeoParquet:
 
     @pytest.mark.timeout(60)
     def test_pmtiles_chunk_drops_it(self, written, tmp_path):
-        from cng_datasets.vector.pmtiles_chunks import extract_chunk
+        from hexbuild.vector.pmtiles_chunks import extract_chunk
         out = tmp_path / "chunk.parquet"
         assert extract_chunk(str(written), str(out), n_chunks=2, index=0) == 1250
         assert "bbox" not in pq.read_schema(str(out)).names
@@ -156,8 +156,8 @@ class TestCoveringStaysInTheGeoParquet:
 
     @pytest.mark.timeout(120)
     def test_hex_output_drops_it(self, written, tmp_path):
-        from cng_datasets.vector.h3_tiling import H3VectorProcessor
-        from cng_datasets.vector.repartition import repartition_by_h0
+        from hexbuild.vector.h3_tiling import H3VectorProcessor
+        from hexbuild.vector.repartition import repartition_by_h0
         chunks = tmp_path / "chunks"
         chunks.mkdir()
         p = H3VectorProcessor(input_url=str(written), output_url=str(chunks),
@@ -187,7 +187,7 @@ class TestCoveringStaysInTheGeoParquet:
     @pytest.mark.timeout(120)
     def test_reconverting_a_geoparquet_replaces_its_covering(self, written, tmp_path):
         """A GeoParquet source's own covering is dropped, not carried beside a new one."""
-        from cng_datasets.vector.convert_to_parquet import convert_to_parquet
+        from hexbuild.vector.convert_to_parquet import convert_to_parquet
         out = tmp_path / "again.parquet"
         convert_to_parquet(str(written), str(out), verbose=False, progress=False)
         names = pq.read_schema(str(out)).names

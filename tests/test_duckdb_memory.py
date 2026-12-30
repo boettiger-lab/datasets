@@ -13,7 +13,7 @@ The gate that matters is not the string shape but the round trip — every value
 import duckdb
 import pytest
 
-from cng_datasets.duckdb_memory import to_duckdb_memory_limit
+from hexbuild.duckdb_memory import to_duckdb_memory_limit
 
 
 # Every memory quantity this repo writes into a manifest or takes from a flag.
@@ -136,13 +136,13 @@ class TestMemoryBytes:
 
     @pytest.mark.timeout(5)
     def test_both_spellings(self):
-        from cng_datasets.duckdb_memory import memory_bytes
+        from hexbuild.duckdb_memory import memory_bytes
         assert memory_bytes("27GiB") == memory_bytes("27Gi") == 27 * 2 ** 30
         assert memory_bytes("16GB") == memory_bytes("16G") == 16 * 10 ** 9
         assert memory_bytes("1024") == 1024
 
     @pytest.mark.timeout(5)
     def test_no_limit_is_none(self):
-        from cng_datasets.duckdb_memory import memory_bytes
+        from hexbuild.duckdb_memory import memory_bytes
         for value in (None, "", "-1", "lots"):
             assert memory_bytes(value) is None

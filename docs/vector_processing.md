@@ -15,12 +15,12 @@ The vector processing module provides tools to convert geospatial vector data in
 ### Converting the source to GeoParquet
 
 The hex step reads GeoParquet in EPSG:4326 with an id column. `convert_to_parquet` (CLI:
-`cng-convert-to-parquet`) produces it from anything GDAL or DuckDB reads: Shapefile,
+`hexbuild-convert-to-parquet`) produces it from anything GDAL or DuckDB reads: Shapefile,
 GeoPackage, FileGDB, GeoJSON, GeoParquet, or a CSV of points. Several sources are merged
 with `UNION ALL`, so they must share their columns in order.
 
 ```python
-from cng_datasets.vector.convert_to_parquet import convert_to_parquet
+from hexbuild.vector.convert_to_parquet import convert_to_parquet
 
 convert_to_parquet(
     "https://example.com/parks.gdb",
@@ -30,7 +30,7 @@ convert_to_parquet(
 ```
 
 ```bash
-cng-convert-to-parquet https://example.com/parks.gdb s3://my-bucket/parks.parquet --layer Parks
+hexbuild-convert-to-parquet https://example.com/parks.gdb s3://my-bucket/parks.parquet --layer Parks
 ```
 
 | Option | Default | What it does |
@@ -45,7 +45,7 @@ cng-convert-to-parquet https://example.com/parks.gdb s3://my-bucket/parks.parque
 | `--expect-features` | none | Fail unless exactly this many features are written, to catch a truncated source |
 | `--no-spatial-order` | off | Keep source row order instead of Hilbert order (see [Output Format](#output-format)) |
 
-`cng-datasets workflow` exposes the same options for its convert step, except
+`hexbuild workflow` exposes the same options for its convert step, except
 `--target-crs`, because the hex step expects EPSG:4326.
 
 A shapefile or GeoPackage source also gives the GeoParquet its OGR feature id,
@@ -58,7 +58,7 @@ that the hex output joins on.
 ### H3 tiling from Python
 
 ```python
-from cng_datasets.vector import H3VectorProcessor
+from hexbuild.vector import H3VectorProcessor
 
 processor = H3VectorProcessor(
     input_url="s3://my-bucket/polygons.parquet",
@@ -80,14 +80,14 @@ output_file = processor.process_chunk(chunk_id=5)
 
 ```bash
 # Process entire dataset
-cng-datasets vector \
+hexbuild vector \
     --input s3://bucket/input.parquet \
     --output s3://bucket/output/ \
     --resolution 10 \
     --chunk-size 500
 
 # Process specific chunk
-cng-datasets vector \
+hexbuild vector \
     --input s3://bucket/input.parquet \
     --output s3://bucket/output/ \
     --chunk-id 0 \
@@ -122,7 +122,7 @@ This prevents OOM errors when processing large polygons at high H3 resolutions. 
 - `chunk_size` (int): Number of rows to process at once in Pass 1 (default: 500)
 - `intermediate_chunk_size` (int): Number of array rows to unnest at once in Pass 2 (default: 10)
 - `id_column` (str, optional): Id column to carry into the hex output (auto-detected if not given)
-- `plan_url` (str, optional): A chunk plan from `cng-datasets vector-plan`. With a plan, `process_chunk(k)` processes the plan's row range k instead of a fixed `chunk_size` slice (see [Chunk Planning](#chunk-planning))
+- `plan_url` (str, optional): A chunk plan from `hexbuild vector-plan`. With a plan, `process_chunk(k)` processes the plan's row range k instead of a fixed `chunk_size` slice (see [Chunk Planning](#chunk-planning))
 - `read_credentials` (dict, optional): S3 credentials for reading
 - `write_credentials` (dict, optional): S3 credentials for writing
 
@@ -130,12 +130,12 @@ This prevents OOM errors when processing large polygons at high H3 resolutions. 
 
 A hex pod's memory and runtime follow the H3 cells of its features, not how many
 features it has, and per-feature cell counts are extremely skewed. On IUCN ranges at
-res 6 the median feature is 345 cells and the largest is 2.5 M. So `cng-datasets
+res 6 the median feature is 345 cells and the largest is 2.5 M. So `hexbuild
 workflow` does not cut the hex fan-out at a fixed number of features. A **plan** step
 runs after convert:
 
 ```bash
-cng-datasets vector-plan --input s3://bucket/data.parquet \
+hexbuild vector-plan --input s3://bucket/data.parquet \
     --output s3://bucket/data/_hex_plan.parquet --resolution 8 \
     --cells-per-chunk 5000000 --max-chunks 200
 ```
@@ -188,7 +188,7 @@ Each feature is hexed at the native H3 resolution its **planar `ST_Area`** (deg�
 ≈12,000 km² per deg² at the equator) maps to — coarser bins for bigger features:
 
 ```bash
-cng-datasets vector \
+hexbuild vector \
     --input s3://bucket/ranges.parquet \
     --output s3://bucket/ranges/chunks \
     --resolution-by-area "12:8,600:6,5" \
@@ -215,7 +215,7 @@ across the mixed-resolution union (no compaction / ancestor-walks needed).
 - **Chunk-size caveat:** because larger features are hexed coarser, cells-per-feature
   still *rises* with the tier, so coarser/larger-feature tiers want a *smaller*
   `--chunk-size` (aim for a roughly constant few-million cells per chunk, not a
-  constant row count). `cng-datasets workflow` plans chunks by estimated cells by default (`--cells-per-chunk`), which does this for you.
+  constant row count). `hexbuild workflow` plans chunks by estimated cells by default (`--cells-per-chunk`), which does this for you.
 - A single very large feature no longer needs a coarse bin just to be hexed at
   all: since issue #125 every large polygon is cut into pieces before the
   polyfill (see below).
@@ -262,8 +262,8 @@ Each hex file contains:
 
 Join back to the GeoParquet on the id for feature attributes. Rows are in spatial
 (Hilbert) order and `_cng_fid` is numbered in that order, so **`_cng_fid` values
-change when a dataset is rebuilt**. Pass `--no-spatial-order` to `cng-datasets workflow`
-or `cng-convert-to-parquet` (or `spatial_order=False` to `convert_to_parquet`) to keep
+change when a dataset is rebuilt**. Pass `--no-spatial-order` to `hexbuild workflow`
+or `hexbuild-convert-to-parquet` (or `spatial_order=False` to `convert_to_parquet`) to keep
 source order.
 
 ## Default MapLibre styles
@@ -273,10 +273,10 @@ A PMTiles file needs a default style that shows its main variable. Choosing that
 ```bash
 # 1. What can be drawn: each layer's attributes from the PMTiles tilestats,
 #    with the column descriptions from the STAC collection if given.
-cng-datasets style-profile s3://<bucket>/<dataset>.pmtiles --collection <collection.json>
+hexbuild style-profile s3://<bucket>/<dataset>.pmtiles --collection <collection.json>
 
 # 2. The style for the chosen column.
-cng-datasets style s3://<bucket>/<dataset>.pmtiles --parquet s3://<bucket>/<dataset>.parquet \
+hexbuild style s3://<bucket>/<dataset>.pmtiles --parquet s3://<bucket>/<dataset>.parquet \
   --column ZONE --kind categorical --collection <collection.json> --asset <dataset>-pmtiles \
   --title "Parcels" --why "Zoning is what planners look up." \
   --output s3://<bucket>/<dataset>/styles/<dataset>-zone.json
@@ -293,7 +293,7 @@ The style is MapLibre v8: one source `data`, whose `pmtiles://` URL is relative 
 ### Thumbnail
 
 ```bash
-cng-datasets vector-thumbnail --style s3://<bucket>/<dataset>/styles/<dataset>-zone.json \
+hexbuild vector-thumbnail --style s3://<bucket>/<dataset>/styles/<dataset>-zone.json \
   --parquet s3://<bucket>/<dataset>.parquet --output s3://<bucket>/<dataset>/thumbnail.png
 ```
 

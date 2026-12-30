@@ -9,7 +9,7 @@ import pytest
 
 gdal = pytest.importorskip("osgeo.gdal")
 
-from cng_datasets.vector.thumbnail import (  # noqa: E402
+from hexbuild.vector.thumbnail import (  # noqa: E402
     UnsupportedExpression,
     evaluate,
     parse_color,
@@ -133,8 +133,8 @@ class TestRender:
         assert (0, 0, 0) in px and (255, 255, 255) in px
 
     def test_a_style_from_build_style(self, parquet, tmp_path):
-        """The styles cng-datasets builds evaluate here, as the GeoParquet's own columns."""
-        from cng_datasets.vector.style import paint_for, maplibre_style
+        """The styles hexbuild builds evaluate here, as the GeoParquet's own columns."""
+        from hexbuild.vector.style import paint_for, maplibre_style
         colour = ["case", ["==", ["typeof", ["get", "v"]], "number"],
                   ["step", ["to-number", ["get", "v"]], "#440154", 50, "#fde725"], "#cccccc"]
         paint, outline = paint_for("fill", colour)
@@ -149,11 +149,11 @@ class TestRender:
 
 
 def test_cli(parquet, tmp_path, monkeypatch):
-    from cng_datasets import cli
+    from hexbuild import cli
     style = tmp_path / "s.json"
     style.write_text(json.dumps(_style(MATCH, NOT_PLACEHOLDER)))
     out = tmp_path / "t.png"
-    monkeypatch.setattr(sys, "argv", ["cng-datasets", "vector-thumbnail", "--style", str(style),
+    monkeypatch.setattr(sys, "argv", ["hexbuild", "vector-thumbnail", "--style", str(style),
                                       "--parquet", parquet, "--output", str(out), "--size", "256"])
     cli.main()
     assert _png(out.read_bytes()).shape == (192, 256, 3)
@@ -194,7 +194,7 @@ class TestLongLine:
     def test_lines_simplify_without_preserving_topology(self, track):
         """About 2 vertices a pass. Preserving topology keeps far more on a line
         that crosses itself, and is too slow on this one to run here (#408)."""
-        from cng_datasets.vector.thumbnail import _simplified_sql
+        from hexbuild.vector.thumbnail import _simplified_sql
         con = duckdb.connect()
         con.execute("LOAD spatial")
         tol = 2.0 / 512 / 2                       # half a pixel of the track's frame, in degrees
@@ -203,7 +203,7 @@ class TestLongLine:
         assert kept < 15_000
 
     def test_small_polygons_still_preserve_topology(self):
-        from cng_datasets.vector.thumbnail import _simplified_sql
+        from hexbuild.vector.thumbnail import _simplified_sql
         con = duckdb.connect()
         con.execute("LOAD spatial")
         tiny = "ST_MakeEnvelope(0, 0, 0.001, 0.001)"
@@ -238,7 +238,7 @@ class TestLongLine:
 
     @pytest.mark.parametrize("width,expected", [(1, 1), (3, 3), (5, 5)])
     def test_line_width_is_drawn_on_the_raster(self, width, expected):
-        from cng_datasets.vector.thumbnail import _widen
+        from hexbuild.vector.thumbnail import _widen
         count = np.zeros((21, 21), dtype=np.uint16)
         count[10, :] = 1
         widened = _widen(count, int(width / 2))

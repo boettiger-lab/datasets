@@ -1,13 +1,13 @@
 # Quick Start
 
-This guide will get you started with the CNG Datasets toolkit.
+This guide will get you started with the hexbuild toolkit.
 
 ## Vector Processing Example
 
 Process polygon datasets to H3-indexed parquet:
 
 ```python
-from cng_datasets.vector import H3VectorProcessor
+from hexbuild.vector import H3VectorProcessor
 
 # Create processor
 processor = H3VectorProcessor(
@@ -25,7 +25,7 @@ output_files = processor.process_all_chunks()
 ### Command-Line
 
 ```bash
-cng-datasets vector \
+hexbuild vector \
     --input s3://bucket/input.parquet \
     --output s3://bucket/output/ \
     --resolution 10 \
@@ -37,7 +37,7 @@ cng-datasets vector \
 Create Cloud-Optimized GeoTIFFs and H3-indexed parquet:
 
 ```python
-from cng_datasets.raster import RasterProcessor
+from hexbuild.raster import RasterProcessor
 
 # Create processor
 processor = RasterProcessor(
@@ -59,7 +59,7 @@ processor.process_all_h0_regions()
 
 ```bash
 # Create COG + H3 parquet
-cng-datasets raster \
+hexbuild raster \
     --input data.tif \
     --output-cog s3://bucket/data-cog.tif \
     --output-parquet s3://bucket/data/hex/ \
@@ -73,7 +73,7 @@ Generate and run a complete K8s workflow:
 
 ```bash
 # Generate workflow files
-cng-datasets workflow \
+hexbuild workflow \
   --dataset my-dataset \
   --source-url https://example.com/data.gpkg \
   --bucket public-my-dataset \

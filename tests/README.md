@@ -1,6 +1,6 @@
-# cng_datasets Test Suite
+# hexbuild Test Suite
 
-Comprehensive unit tests for the cng_datasets package.
+Comprehensive unit tests for the hexbuild package.
 
 ## Running Tests
 
@@ -15,7 +15,7 @@ pytest tests/test_k8s_workflows.py -v
 pytest tests/test_cli.py::TestCLI::test_workflow_command -v
 
 # Run with coverage
-pytest tests/ --cov=cng_datasets --cov-report=html
+pytest tests/ --cov=hexbuild --cov-report=html
 
 # Run only fast tests (exclude slow/integration tests)
 pytest tests/ -v -m "not slow and not integration"

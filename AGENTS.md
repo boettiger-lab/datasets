@@ -1,6 +1,6 @@
 # Agent Instructions: Dataset Processing
 
-You are working in a repository that uses `cng-datasets` to process geospatial data into cloud-native formats on a Kubernetes cluster. This document tells you everything you need to know.
+You are working in a repository that uses `hexbuild` to process geospatial data into cloud-native formats on a Kubernetes cluster. This document tells you everything you need to know.
 
 Alongside it, `.claude/skills/` carries three skills that load automatically for
 agents working in this repo: `nrp-k8s-batch` (cluster batch jobs), `nrp-s3`
@@ -21,7 +21,7 @@ You are taking source geospatial data and producing three outputs per dataset:
 
 You do **not** process data locally. You generate Kubernetes jobs that do the processing on the cluster.
 
-The `cng-datasets` CLI and all its dependencies (GDAL, PROJ, exactextract, ...) are provided by the project's Docker image — there is no local virtualenv. Run the CLI from the image, e.g. `docker run --rm -v "$PWD":/app -w /app ghcr.io/schmidtdse/hexbuild:latest cng-datasets ...`. The `cng-datasets ...` commands below are what you run inside that container.
+The `hexbuild` CLI and all its dependencies (GDAL, PROJ, exactextract, ...) are provided by the project's Docker image — there is no local virtualenv. Run the CLI from the image, e.g. `docker run --rm -v "$PWD":/app -w /app ghcr.io/schmidtdse/hexbuild:latest hexbuild ...`. The `hexbuild ...` commands below are what you run inside that container.
 
 ## How To Process a Dataset
 
@@ -39,10 +39,10 @@ ogrinfo /vsicurl/<source-url>
 
 ### Step 2: Generate the pipeline
 
-Run `cng-datasets workflow` locally — this only generates YAML files, it does not process data:
+Run `hexbuild workflow` locally — this only generates YAML files, it does not process data:
 
 ```bash
-cng-datasets workflow \
+hexbuild workflow \
   --dataset <name> \
   --source-url <url> \
   --bucket <bucket> \
@@ -58,8 +58,8 @@ Add `--layer <LayerName>` for multi-layer sources.
 
 **For multi-layer sources**, run one workflow command per spatial layer:
 ```bash
-cng-datasets workflow --dataset mydata/fee --layer FeeLayer ...
-cng-datasets workflow --dataset mydata/easement --layer EasementLayer ...
+hexbuild workflow --dataset mydata/fee --layer FeeLayer ...
+hexbuild workflow --dataset mydata/easement --layer EasementLayer ...
 ```
 
 The `/` in `--dataset` creates hierarchical S3 paths while using `-` in k8s job names.
@@ -185,7 +185,7 @@ per cell`, and `--hex-workers` is the lever to reach for first. Raising
 which converts a retryable OOM into an unschedulable pod — strictly worse.
 
 ```bash
-cng-datasets raster-workflow ... --hex-cpu 8 --hex-workers 8
+hexbuild raster-workflow ... --hex-cpu 8 --hex-workers 8
 ```
 
 Both knobs are written into the manifest as `CNG_HEX_WORKERS` /
@@ -214,14 +214,14 @@ kubectl get jobs | grep <name>
 ## What NOT To Do
 
 - **Do not process data locally.** The CLI generates k8s jobs. You apply them. The cluster does the work.
-- **Do not modify `cng_datasets/` source code** unless fixing a bug in the tool itself. User workflows only touch `catalog/` and generated YAML.
+- **Do not modify `hexbuild/` source code** unless fixing a bug in the tool itself. User workflows only touch `catalog/` and generated YAML.
 - **Do not hardcode S3 endpoints or credentials.** The generated jobs handle S3 configuration (internal endpoints, secrets) automatically.
 - **Do not exceed 200 completions per job.** This is a hard limit to avoid overwhelming the cluster's etcd.
-- **Do not build environments or run tests, MREs or the CLI on the dev pod.** That includes `uv venv`, `pip install -e .`, `pytest` and `cng-datasets workflow`. The dev pod is shared and small, and installing the package there has crashed it. Reading code, `git`, `gh` and `kubectl` are fine locally; everything that executes the tool goes in a cluster Job (next section).
+- **Do not build environments or run tests, MREs or the CLI on the dev pod.** That includes `uv venv`, `pip install -e .`, `pytest` and `hexbuild workflow`. The dev pod is shared and small, and installing the package there has crashed it. Reading code, `git`, `gh` and `kubectl` are fine locally; everything that executes the tool goes in a cluster Job (next section).
 
 ## Verifying Changes to the Tool
 
-When fixing a bug in `cng_datasets/`:
+When fixing a bug in `hexbuild/`:
 
 1. **Reproduce first.** Run the issue's MRE against the released image (`ghcr.io/schmidtdse/hexbuild:<version>`, or `ghcr.io/boettiger-lab/datasets:<version>` up to 0.22.12) *before* writing code. Issues filed against old versions are often already fixed.
 2. **Test the branch on the cluster.** Push the branch, then run a short Job on the image that clones it, installs it over the image's copy, and runs the MRE and the relevant tests:
@@ -245,7 +245,7 @@ spec:
           args:
             - |
               git clone -q --depth 1 -b <branch> https://github.com/SchmidtDSE/hexbuild.git /src && cd /src
-              pip install -q -e ".[dev]"
+              pip install -q -e ".[dev]" -e ./compat
               python -m pytest tests/test_<area>.py -q -p no:cacheprovider
           resources:
             requests: {cpu: "2", memory: "4Gi"}
@@ -277,7 +277,7 @@ for args in \
   "padus-4-1/marine PADUS4_1Marine" \
   "padus-4-1/combined PADUS4_1Combined_Proclamation_Marine_Fee_Designation_Easement"; do
   set -- $args
-  cng-datasets workflow \
+  hexbuild workflow \
     --dataset "$1" \
     --source-url https://s3-west.nrp-nautilus.io/public-padus/raw/PADUS4_1Geodatabase.gdb \
     --bucket public-padus \

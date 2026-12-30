@@ -286,7 +286,7 @@ Large dataset syncs must be run **as a Kubernetes job on the cluster**, not from
 ### Generate a sync job
 
 ```bash
-cng-datasets sync-job \
+hexbuild sync-job \
   --job-name sync-to-source-coop \
   --source nrp:public-mappinginequality \
   --destination source:us-west-2.opendata.source.coop/cboettig/mappinginequality \
