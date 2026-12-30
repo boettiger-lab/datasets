@@ -78,9 +78,12 @@ resources:
     memory: "32Gi"
 ```
 
-### 3. GPU node avoidance (recommended)
+### 3. GPU nodes: opportunistic pods go anywhere
 
-To avoid wasting GPU node capacity on CPU-only work, add a node anti-affinity. This is strongly recommended but not strictly enforced:
+Whether a CPU pod may land on a GPU node depends on whether it can be preempted (#421):
+
+- **Opportunistic pods get no GPU-node affinity.** They use idle CPU on GPU nodes, and GPU users preempt them when they need the node, which is what NRP intends. A required rule shuts them out of about a third of NRP's nodes (162 of 541).
+- **Default-priority pods prefer non-GPU nodes**, with a *preferred* rule, so they don't strand a node's GPUs but can still schedule when CPU-only nodes are full:
 
 ```yaml
 spec:
@@ -88,13 +91,16 @@ spec:
     spec:
       affinity:
         nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchExpressions:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
                   - key: feature.node.kubernetes.io/pci-10de.present
                     operator: NotIn
                     values: ["true"]
 ```
+
+Never make GPU avoidance `required`. `cng-datasets` writes these rules itself (`node_affinity: gpu-avoid`).
 
 ## Minimal Job Example
 

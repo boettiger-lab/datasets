@@ -1333,12 +1333,11 @@ class TestRasterWorkflowGeneration:
             )
             job = self._load_yaml(Path(tmpdir) / "test-mosaic-preprocess-cog.yaml")
             affinity = job["spec"]["template"]["spec"]["affinity"]
-            selector_terms = (
-                affinity["nodeAffinity"]
-                ["requiredDuringSchedulingIgnoredDuringExecution"]
-                ["nodeSelectorTerms"]
-            )
-            exprs = [e for term in selector_terms for e in term.get("matchExpressions", [])]
+            # Preferred, not required: a default-priority pod may still use a
+            # GPU node's CPU when nothing else is free (#421).
+            terms = affinity["nodeAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"]
+            assert "requiredDuringSchedulingIgnoredDuringExecution" not in affinity["nodeAffinity"]
+            exprs = [e for term in terms for e in term["preference"]["matchExpressions"]]
             gpu_expr = next(
                 (e for e in exprs if "pci-10de" in e.get("key", "")), None
             )
@@ -3071,9 +3070,12 @@ class TestShortUnitPriority:
         with tempfile.TemporaryDirectory() as tmpdir:
             pods = self._pods(tmpdir, monkeypatch, profile=profile)
         assert pods["hex"]["priorityClassName"] == "opportunistic"
+        # Opportunistic pods may use idle CPU on GPU nodes (#421).
+        assert "affinity" not in pods["hex"]
         # Only the fan-out: the merge and checksums steps are single long pods
         for step in ("merge", "checksums", "setup-bucket"):
             assert "priorityClassName" not in pods[step], step
+            assert "preferredDuringSchedulingIgnoredDuringExecution" in pods[step]["affinity"]["nodeAffinity"]
         assert "Hex priority: opportunistic" in capsys.readouterr().out
 
     @pytest.mark.timeout(10)
@@ -3456,3 +3458,66 @@ class TestRasterValueUnits:
         with tempfile.TemporaryDirectory() as tmpdir:
             self._gen(tmpdir, monkeypatch, hex_resampling="sum")
             assert "per-area density" in capsys.readouterr().out
+
+
+class TestGpuNodeAffinity:
+    """Issue #421: an opportunistic pod may use idle CPU on a GPU node, since
+    GPU users preempt it; a default-priority pod only prefers to avoid GPU
+    nodes. A required rule shut opportunistic jobs out of 162 of NRP's 541
+    nodes."""
+
+    @staticmethod
+    def _pods(tmpdir, monkeypatch, **kwargs):
+        import cng_datasets.k8s.workflows as wf
+        monkeypatch.setattr(wf, "_count_source_features", lambda *a, **k: 5000)
+        monkeypatch.setattr(wf, "_detect_geometry_type", lambda *a, **k: "point")
+        generate_dataset_workflow(dataset_name="mre/points", source_url="https://e.com/x.parquet",
+                                  bucket="b", output_dir=tmpdir, h3_resolution=8,
+                                  parent_resolutions=[0], **kwargs)
+        pods = {}
+        for f in Path(tmpdir).glob("mre-points-*.yaml"):
+            job = yaml.safe_load(f.read_text())
+            if job.get("kind") == "Job":
+                pods[f.stem[len("mre-points-"):]] = job["spec"]["template"]["spec"]
+        return pods
+
+    @pytest.mark.timeout(10)
+    def test_opportunistic_pods_have_no_gpu_affinity(self, monkeypatch):
+        """The issue's reproduction: --priority-class opportunistic."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pods = self._pods(tmpdir, monkeypatch, priority_class="opportunistic")
+        for step in ("convert", "hex", "pmtiles"):
+            assert pods[step]["priorityClassName"] == "opportunistic"
+            assert "affinity" not in pods[step], step
+
+    @pytest.mark.timeout(10)
+    def test_default_priority_prefers_non_gpu_nodes(self, monkeypatch):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pods = self._pods(tmpdir, monkeypatch)
+        for step in ("convert", "hex", "pmtiles"):
+            node = pods[step]["affinity"]["nodeAffinity"]
+            assert "requiredDuringSchedulingIgnoredDuringExecution" not in node, step
+            [term] = node["preferredDuringSchedulingIgnoredDuringExecution"]
+            assert term["weight"] == 100
+            assert term["preference"]["matchExpressions"] == [{
+                "key": "feature.node.kubernetes.io/pci-10de.present",
+                "operator": "NotIn", "values": ["true"]}]
+
+    @pytest.mark.timeout(10)
+    def test_node_affinity_none_still_omits_it(self, monkeypatch):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pods = self._pods(tmpdir, monkeypatch, node_affinity="none")
+        assert all("affinity" not in p for p in pods.values())
+
+    def test_no_generated_pod_requires_a_non_gpu_node(self, monkeypatch):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._pods(tmpdir, monkeypatch)
+            text = "".join(f.read_text() for f in Path(tmpdir).glob("*.yaml"))
+        assert "requiredDuringSchedulingIgnoredDuringExecution" not in text
+
+    def test_the_opportunistic_sync_job_has_no_gpu_affinity(self):
+        from cng_datasets.k8s.workflows import generate_sync_job
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = generate_sync_job("sync-x", "nrp:a/b", "aws:c/d", output_file=f"{tmpdir}/s.yaml")
+            pod = yaml.safe_load(Path(out).read_text())["spec"]["template"]["spec"]
+        assert pod["priorityClassName"] == "opportunistic" and "affinity" not in pod

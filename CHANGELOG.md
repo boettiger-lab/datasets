@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Opportunistic pods may run on GPU nodes; default-priority pods only prefer not to** (#421). `node_affinity: gpu-avoid` wrote a *required* rule keeping every pod off NRP's GPU nodes. That shut opportunistic jobs out of 162 of 541 nodes: with NRP full, a 192-chunk opportunistic hex job placed about 20 pods, and an 8-pod PMTiles job none in 74 minutes. Following NRP's guidance, opportunistic pods now get no GPU-node affinity, since GPU users preempt them, and default-priority pods get a *preferred* rule (weight 100), so they avoid stranding a node's GPUs but can still schedule when CPU-only nodes are full. This covers sub-h0 hex fan-outs that go opportunistic on NRP by default (#395), and `generate_sync_job`.
+
 ## [0.22.10] - 2026-12-29
 
 ### Fixed

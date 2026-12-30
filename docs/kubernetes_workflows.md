@@ -171,7 +171,7 @@ All cluster-specific values default to NRP Nautilus. Override any of them to tar
 | `--rclone-remote` | `nrp` | Rclone remote name used in setup-bucket and PMTiles upload |
 | `--priority-class` | omitted | Kubernetes `priorityClassName`. Omitted by default, which means default priority. Pass `opportunistic` only for short, interruptible work: on NRP it is the lowest priority and a long fan-out at that priority is preempted repeatedly |
 | `--namespace` | `geo-workflows` | Namespace the jobs run in |
-| `--node-affinity` | `gpu-avoid` | `gpu-avoid` adds an NRP NFD rule to avoid GPU nodes; `none` omits affinity |
+| `--node-affinity` | `gpu-avoid` | `gpu-avoid`: default-priority pods prefer non-GPU nodes; opportunistic pods may use any node (#421). `none` omits affinity |
 
 #### Example: Using a profile file
 
