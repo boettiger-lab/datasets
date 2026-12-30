@@ -2498,7 +2498,8 @@ class TestWideAntimeridianCrossers:
                      shapely.Polygon(world),
                      shapely.MultiPoint([(-170, 0), (0, 0), (170, 0)]),
                      # Sparse edges that could be read either way
-                     shapely.Polygon([(-140, 0), (60, 0), (60, 9), (140, 10), (-140, 10)])):
+                     shapely.Polygon([(-140, 0), (60, 0), (5, 3), (60, 9),
+                                      (140, 10), (-140, 10)])):
             wkb = shapely.to_wkb(geom)
             assert split_dateline_wkb(wkb) == wkb
 
