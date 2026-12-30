@@ -52,10 +52,10 @@ docs = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/boettiger-lab/datasets"
-Repository = "https://github.com/boettiger-lab/datasets"
-Issues = "https://github.com/boettiger-lab/datasets/issues"
-Changelog = "https://github.com/boettiger-lab/datasets/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/SchmidtDSE/hexbuild"
+Repository = "https://github.com/SchmidtDSE/hexbuild"
+Issues = "https://github.com/SchmidtDSE/hexbuild/issues"
+Changelog = "https://github.com/SchmidtDSE/hexbuild/blob/main/CHANGELOG.md"
 
 [project.scripts]
 cng-datasets = "cng_datasets.cli:main"

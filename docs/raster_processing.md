@@ -414,7 +414,7 @@ The restriction also applies to a **serial** run — `cng-datasets raster` with 
 `--h0-index` nor `--chunk-index`, which processes the regions in one process. It used to
 apply only to the chunked fan-out, so on the serial path the flag was parsed, validated,
 echoed and then ignored, and the run worked through the whole grid anyway
-([issue #215](https://github.com/boettiger-lab/datasets/issues/215)).
+([issue #215](https://github.com/SchmidtDSE/hexbuild/issues/215)).
 
 #### Positions are not H3 base cell numbers
 
@@ -435,7 +435,7 @@ coincides with its own base cell. The CONUS set above is these six:
 Note that **20 appears in both columns meaning different cells**. Both numberings run
 0-121, so a base-cell list passed to `--h0-subset` is always in range, never errors, and
 silently builds a different part of the world — the job succeeds and writes the expected
-number of partitions ([issue #213](https://github.com/boettiger-lab/datasets/issues/213)).
+number of partitions ([issue #213](https://github.com/SchmidtDSE/hexbuild/issues/213)).
 
 If your list came from the H3 library — which is the obvious way to compute which cells a
 raster covers — pass it to `--h0-cells` instead and it is converted for you:
@@ -465,7 +465,7 @@ ORDER BY i;
 
 To find the cells for a bounding box, intersect it with the same grid. Inferring the set
 from the source footprint at generation time is
-[issue #191](https://github.com/boettiger-lab/datasets/issues/191)'s option 2 and is not
+[issue #191](https://github.com/SchmidtDSE/hexbuild/issues/191)'s option 2 and is not
 implemented — the subset is explicit.
 
 ### Workers, and why the default is small
@@ -541,7 +541,7 @@ This exists because generated manifests pin `ghcr.io/boettiger-lab/datasets:late
 which is rebuilt on **every push to `main`** — so the code that ran was not necessarily a
 released version, and nothing recorded which. When a build turns out to have been wrong,
 as with the multi-band mislabel in
-[#214](https://github.com/boettiger-lab/datasets/issues/214), the question "which datasets
+[#214](https://github.com/SchmidtDSE/hexbuild/issues/214), the question "which datasets
 are affected?" otherwise has no answer but correlating S3 timestamps against git history.
 
 **A dataset with no stamp predates 0.8.0** and should be checked against the correctness
@@ -707,7 +707,7 @@ Two raster→H3 algorithms are available via the `method` argument (CLI: `--meth
 |---|---|---|
 | How | Polyfill each h0 cell to its H3 children, then `exactextract` the area-weighted overlap of source pixels per cell. | `gdal.Warp` the source to a grid at the H3 edge pitch, then assign each warped pixel to a cell by its centroid. |
 | Schema | **One row per H3 cell.** | **One row per warped pixel** — consumers must `GROUP BY h<res>`. |
-| Mass-conserving | Always (by construction). | Only when the hex pitch is finer than the source pixel pitch (see [#84](https://github.com/boettiger-lab/datasets/issues/84)). |
+| Mass-conserving | Always (by construction). | Only when the hex pitch is finer than the source pixel pitch (see [#84](https://github.com/SchmidtDSE/hexbuild/issues/84)). |
 | `hex_resampling` vocabulary | `mean`, `sum`, `mode`, `fractions`, `max`, `min`. | Any GDAL `resampleAlg` (`average`/`mean`, `sum`, `mode`, `near`/`nearest`, `bilinear`, `cubic`, ...). |
 | Cost | Higher memory and wall time at fine resolutions (exact per-cell coverage). | Fast and low-memory. |
 | Antimeridian | Handled. | Not antimeridian-correct by design (planar cutline). |

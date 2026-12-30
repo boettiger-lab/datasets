@@ -11,8 +11,8 @@ pip install cng-datasets
 Or install from source:
 
 ```bash
-git clone https://github.com/boettiger-lab/datasets.git
-cd datasets
+git clone https://github.com/SchmidtDSE/hexbuild.git
+cd hexbuild
 pip install -e .
 ```
 

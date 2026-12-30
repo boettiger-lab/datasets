@@ -7,8 +7,8 @@ Thank you for your interest in contributing to the CNG Datasets toolkit!
 1. **Clone the repository:**
 
 ```bash
-git clone https://github.com/boettiger-lab/datasets.git
-cd datasets
+git clone https://github.com/SchmidtDSE/hexbuild.git
+cd hexbuild
 ```
 
 2. **Work in the project's Docker image.** GDAL, PROJ, exactextract and DuckDB are built into `ghcr.io/boettiger-lab/datasets`, and the tests expect that stack. Mount your checkout and install it over the image's copy:

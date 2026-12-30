@@ -67,7 +67,7 @@ Documentation is configured in `conf.py`:
 
 Documentation is automatically built and deployed to GitHub Pages on every push to the `main` branch via GitHub Actions (`.github/workflows/docs.yml`).
 
-View the published documentation at: https://boettiger-lab.github.io/datasets/
+View the published documentation at: https://schmidtdse.github.io/hexbuild/
 
 ## Writing Documentation
 
