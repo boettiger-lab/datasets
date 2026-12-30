@@ -1210,6 +1210,103 @@ class TestAntimeridianCrossingFeature:
             processor.con.close()
 
 
+class TestLongitudesBeyond180:
+    """A feature that crosses 180 is sometimes written with continuous
+    longitudes (179.7 then 180.3), as IBTrACS does, and a 0..360 source puts
+    whole features east of 180. Vector hex filled only the part inside
+    -180..180, or a single cell for a feature wholly beyond it (#372). Each
+    case must give the cells of the same feature written in range."""
+
+    PAIRS = {
+        "line crossing east": ("LINESTRING (179.7 -12.9, 180.3 -13.4)",
+                               "LINESTRING (179.7 -12.9, -179.7 -13.4)"),
+        "line crossing west": ("LINESTRING (-179.7 -12.9, -180.3 -13.4)",
+                               "LINESTRING (-179.7 -12.9, 179.7 -13.4)"),
+        "line east of 180": ("LINESTRING (180.5 -13, 181 -13.4)",
+                             "LINESTRING (-179.5 -13, -179 -13.4)"),
+        "multiline": ("MULTILINESTRING ((179.7 -12.9, 180.3 -13.4), (10 10, 10.1 10.1))",
+                      "MULTILINESTRING ((179.7 -12.9, -179.7 -13.4), (10 10, 10.1 10.1))"),
+        "polygon crossing": ("POLYGON ((179.5 -13, 180.5 -13, 180.5 -12.5, 179.5 -12.5, 179.5 -13))",
+                             "POLYGON ((179.5 -13, -179.5 -13, -179.5 -12.5, 179.5 -12.5, 179.5 -13))"),
+        "polygon east of 180": ("POLYGON ((180.5 -13, 181 -13, 181 -12.5, 180.5 -12.5, 180.5 -13))",
+                                "POLYGON ((-179.5 -13, -179 -13, -179 -12.5, -179.5 -12.5, -179.5 -13))"),
+        "polygon in a 0..360 frame, two turns": (
+            "POLYGON ((540.5 -13, 541 -13, 541 -12.5, 540.5 -12.5, 540.5 -13))",
+            "POLYGON ((-179.5 -13, -179 -13, -179 -12.5, -179.5 -12.5, -179.5 -13))"),
+        "point": ("POINT (180.3 -13.4)", "POINT (-179.7 -13.4)"),
+    }
+
+    @staticmethod
+    def _cells(tmpdir, wkts, polyfill, crs=False):
+        """{fid: set of res-7 cells} from the processor, as the CLI runs it."""
+        con = setup_duckdb_connection()
+        src = f"{tmpdir}/src.parquet"
+        cast = "::GEOMETRY('OGC:CRS84')" if crs else ""
+        rows = " UNION ALL ".join(
+            f"SELECT {i}::BIGINT AS _cng_fid, ST_GeomFromText('{w}'){cast} AS geom"
+            for i, w in enumerate(wkts))
+        con.execute(f"COPY ({rows}) TO '{src}' (FORMAT PARQUET)")
+        con.close()
+        os.environ['AWS_ACCESS_KEY_ID'] = ''
+        os.environ['AWS_SECRET_ACCESS_KEY'] = ''
+        out = f"{tmpdir}/out"
+        os.makedirs(out, exist_ok=True)
+        p = H3VectorProcessor(input_url=src, output_url=out, h3_resolution=7,
+                              parent_resolutions=[0], chunk_size=100, polyfill=polyfill)
+        p.process_chunk(0)
+        got = {}
+        for fid, cell in p.con.execute(
+                f"SELECT _cng_fid, h7 FROM read_parquet('{out}/chunk_000000.parquet')").fetchall():
+            got.setdefault(fid, set()).add(cell)
+        p.con.close()
+        return got
+
+    @pytest.mark.timeout(120)
+    @pytest.mark.parametrize("polyfill", ["centre", "overlap"])
+    def test_matches_the_feature_written_in_range(self, polyfill):
+        names = list(self.PAIRS)
+        with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
+            beyond = self._cells(d1, [self.PAIRS[n][0] for n in names], polyfill)
+            inside = self._cells(d2, [self.PAIRS[n][1] for n in names], polyfill)
+        for i, name in enumerate(names):
+            assert beyond.get(i) == inside.get(i), name
+            assert inside.get(i), name
+
+    @pytest.mark.timeout(60)
+    def test_crs_typed_geometry(self):
+        """Convert writes GEOMETRY('OGC:CRS84') (#375); the cut must accept it."""
+        wkts = self.PAIRS["line crossing east"]
+        with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
+            beyond = self._cells(d1, [wkts[0]], "centre", crs=True)
+            inside = self._cells(d2, [wkts[1]], "centre")
+        assert beyond == inside and len(inside[0]) > 10
+
+    @pytest.mark.timeout(60)
+    def test_features_in_range_are_unchanged(self):
+        """The cut applies only beyond +-180: a feature ending exactly on 180
+        and an ordinary one come back as written."""
+        from cng_datasets.vector.h3_tiling import _wrap_lon_sql
+        con = setup_duckdb_connection()
+        for wkt in ["LINESTRING (179 0, 180 1)", "POLYGON ((0 0, 1 0, 1 1, 0 0))",
+                    "MULTIPOLYGON (((179 0, 180 0, 180 1, 179 0)), ((-180 0, -179 0, -180 1, -180 0)))"]:
+            got = con.execute(
+                f"SELECT ST_AsText({_wrap_lon_sql(f'ST_GeomFromText({chr(39)}{wkt}{chr(39)})')})"
+            ).fetchone()[0]
+            assert got == con.execute(f"SELECT ST_AsText(ST_GeomFromText('{wkt}'))").fetchone()[0]
+        con.close()
+
+    @pytest.mark.timeout(60)
+    def test_crossing_line_is_split_at_180(self):
+        from cng_datasets.vector.h3_tiling import _wrap_lon_sql
+        con = setup_duckdb_connection()
+        g = "ST_GeomFromText('LINESTRING (179.7 -12.9, 180.3 -13.4)')"
+        kind, xmin, xmax, n = con.execute(
+            f"SELECT ST_GeometryType(w), ST_XMin(w), ST_XMax(w), ST_NumGeometries(w) "
+            f"FROM (SELECT {_wrap_lon_sql(g)} AS w)").fetchone()
+        assert (kind, xmin, xmax, n) == ("MULTILINESTRING", -180, 180, 2)
+        con.close()
+
+
 class TestGeometryColumnResolution:
     """Issue #171: an unrelated attribute column named GEOMETRY/SHAPE/GEOM (e.g.
     a DOUBLE carried over from a source DBF) must not shadow the real geometry

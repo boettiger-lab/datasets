@@ -208,6 +208,50 @@ _TRANSMERIDIAN_BANDS = [(-180, -90), (-90, 0), (0, 90), (90, 180)]
 _DEG2_TO_M2 = 111_320.0 ** 2
 
 
+#: Shifts tried when moving parts written past +-180 back into range (#372).
+#: Longitudes up to +-900 are brought back, which covers a 0..360 frame and
+#: tracks unwrapped over a couple of turns.
+_WRAP_SHIFTS = (0, -360, 360, -720, 720)
+_WGS84 = "+proj=longlat +datum=WGS84 +no_defs"
+
+
+def _wrap_lon_sql(geom_expr: str) -> str:
+    """SQL for *geom_expr* with every part beyond +-180 moved back into range.
+
+    A line or polygon that crosses 180 is sometimes written with continuous
+    longitudes (179.7 then 180.3), as in IBTrACS, rather than jumping to
+    -179.7. H3 fills only the part inside -180..180 of such a feature, and a
+    feature wholly east of 180 gets a single cell (#372). Here the feature is
+    cut at every multiple of 180 that it crosses, and each piece is moved by
+    a multiple of 360 into -180..180. A crosser then ends as parts split at
+    the antimeridian, the GeoParquet convention, which the steps after this
+    already fill correctly (#328).
+
+    Features inside -180..180 are returned unchanged, so this costs nothing
+    for ordinary data. Pieces of a lower dimension than the feature (a polygon
+    edge lying on 180) are dropped, and a feature that comes back as one piece
+    keeps its type. An invalid polygon cannot be cut, since clipping it can
+    throw. Its vertices are wrapped one by one instead, which is right for a
+    feature narrower than 180 degrees.
+    """
+    g = geom_expr
+    pieces = (
+        "list_filter(flatten(list_transform(["
+        + ", ".join(str(k) for k in _WRAP_SHIFTS)
+        + f"], lambda k: list_transform(ST_Dump(ST_Translate(ST_Intersection({g}, "
+        f"ST_MakeEnvelope(-180 - k, -1000, 180 - k, 1000)), k, 0)), lambda d: d.geom))), "
+        f"lambda p: NOT ST_IsEmpty(p) AND ST_Dimension(p) = ST_Dimension({g}))"
+    )
+    return f"""CASE
+            WHEN {g} IS NULL OR ST_IsEmpty({g})
+                 OR (ST_XMin({g}) >= -180 AND ST_XMax({g}) <= 180) THEN {g}
+            WHEN ST_Dimension({g}) = 2 AND NOT ST_IsValid({g})
+            THEN ST_Transform({g}, '{_WGS84}', '{_WGS84} +lon_wrap=0', always_xy := true)
+            WHEN len({pieces}) = 1 THEN ({pieces})[1]
+            ELSE ST_Collect({pieces})
+        END"""
+
+
 def _lons_sql(geom_expr: str) -> str:
     """SQL for the list of a geometry's vertex longitudes."""
     return f"list_transform(ST_Dump(ST_Points({geom_expr})), lambda s: ST_X(s.geom))"
@@ -1165,9 +1209,11 @@ class H3VectorProcessor:
             print(f"  Using ID column: {id_col}")
             chunk_view_name = 'source_table'
 
+        # Parts written past +-180 are moved back into range first (#372), so
+        # every step below sees longitudes in -180..180.
         self.con.execute(f"""
             CREATE OR REPLACE VIEW chunk_table AS
-            SELECT "{id_col}", {geom_col} AS geom
+            SELECT "{id_col}", {_wrap_lon_sql(geom_col)} AS geom
             FROM {chunk_view_name}
         """)
 
