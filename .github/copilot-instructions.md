@@ -24,9 +24,9 @@ Use the CLI only to generate k8s job YAML files. Do not run processing commands 
 
 ## Kubernetes
 
-- `kubectl` is pre-configured for the NRP Nautilus cluster, namespace `biodiversity`
+- `kubectl` is pre-configured for the NRP Nautilus cluster, and generated jobs run in namespace `geo-workflows`
 - Secrets `aws` and `rclone-config` are already set up in the namespace
-- All jobs use `priorityClassName: opportunistic` (preemptible)
+- Generated pods run at default priority and leave out `priorityClassName`. The exception is raster and mdim hex jobs chunked below h0, which use `opportunistic` (preemptible) on NRP. Do not add a priority class by hand
 - The generated YAML handles all k8s configuration — you just apply it
 
 ## S3 Storage
