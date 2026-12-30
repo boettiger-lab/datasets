@@ -6,87 +6,41 @@ Thank you for your interest in contributing to the hexbuild toolkit! This docume
 
 ### Prerequisites
 
-- Python 3.9 or higher
 - Git
-- Virtual environment tool (venv, conda, etc.)
+- Docker
+
+GDAL, PROJ, exactextract and DuckDB are built into the project's image, `ghcr.io/schmidtdse/hexbuild`, and the tests expect that stack.
 
 ### Installation
 
-1. Clone the repository:
 ```bash
 git clone https://github.com/SchmidtDSE/hexbuild.git
 cd hexbuild
-```
-
-2. Create and activate a virtual environment:
-```bash
-python -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-```
-
-3. Install the package in development mode with dev dependencies:
-```bash
-pip install -e ".[dev]"
+docker pull ghcr.io/schmidtdse/hexbuild:latest
 ```
 
 ## Development Workflow
 
 ### Running Tests
 
-Run the full test suite:
-```bash
-pytest tests/
-```
-
-Run specific test files:
-```bash
-pytest tests/test_vector.py -v
-pytest tests/test_raster.py -v
-```
-
-Run with coverage:
-```bash
-pytest --cov=hexbuild tests/
-```
-
-**Note on GDAL Tests**: Some raster tests require GDAL with NumPy array support. If you see tests being skipped, you have two options:
-
-#### Option 1: Use Docker (Recommended)
-
-Run tests in the Docker container with full GDAL support:
+Start a shell in the image with your checkout mounted:
 
 ```bash
-# Build the image locally
-docker build -t hexbuild .
-
-# Run tests in container
-docker run --rm -v $(pwd):/workspace -w /workspace hexbuild \
-  bash -c "pip install -e '.[dev,raster]' && pytest tests/ -v"
+docker run --rm -it -v "$PWD":/app -w /app ghcr.io/schmidtdse/hexbuild:latest bash
 ```
 
-Or use the pre-built image:
+Inside it, install your checkout over the image's copy and run the tests:
 
 ```bash
-docker pull ghcr.io/schmidtdse/hexbuild:latest
-docker run --rm -v $(pwd):/workspace -w /workspace \
-  ghcr.io/schmidtdse/hexbuild:latest \
-  bash -c "pip install -e '.[dev,raster]' && pytest tests/ -v"
+pip install -e ".[dev,raster]" -e ./compat
+pytest tests/                       # everything
+pytest tests/test_vector.py -v      # one file
+pytest --cov=hexbuild tests/        # with coverage
 ```
 
-#### Option 2: Install System GDAL
+A plain virtualenv works for the pure-Python parts, but raster tests need a system GDAL that matches the Python bindings.
 
-Install GDAL system libraries and reinstall the Python package:
-
-```bash
-# Ubuntu/Debian
-sudo apt-get install gdal-bin libgdal-dev python3-gdal
-
-# macOS
-brew install gdal
-
-# Then reinstall with raster support
-pip install -e ".[raster]"
-```
+**On the lab's shared dev pod,** do not build an environment or run the tests at all. Use a cluster Job, as described under "Verifying Changes to the Tool" in [AGENTS.md](AGENTS.md).
 
 ### Code Style
 
@@ -252,4 +206,4 @@ When adding features, update:
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the MIT License.
+By contributing, you agree that your contributions will be licensed under the Apache License 2.0.

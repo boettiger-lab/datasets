@@ -261,6 +261,53 @@ kubectl -n geo-workflows delete job verify-<issue>
 
 CI (`test` + `lint`) runs the full suite in the same image on every PR, so it is the final gate. The Job is for getting the answer before you open the PR.
 
+## Maintaining This Repo
+
+These rules are for changes to the tool itself: fixes, features, reviews and releases.
+
+### Scope
+
+- **This repo holds generic tooling only:** the engine and the workflow generators. Dataset builds, configs and one-off pipelines belong in [SchmidtDSE/geo-workflows](https://github.com/SchmidtDSE/geo-workflows).
+- When an issue comes from one dataset, fix the general library path. In code comments, issues and PRs, name the dataset only as the place where the bug surfaced.
+- **DuckDB is the standard for reading, writing and rewriting geometry.** Downstream apps read its GeoParquet, so do not route the convert or ingest path through GDAL. If DuckDB cannot handle an input, raise a clear error or warning, and add at most a narrow fallback that first converts that input to something DuckDB reads.
+- Do not take an issue's root cause on trust. Reproduce it on a small file before designing a fix.
+
+### Working on a change
+
+- **Start from current `main`.** Run `git fetch` and compare first, since a local checkout can be dozens of commits behind. If there is uncommitted work, check it against upstream and report it. Never discard it without asking.
+- **Decisions, findings and the roadmap go in GitHub issues or PR bodies.** The roadmap is #114. Agent memory and local disk are not shared or versioned, so they must never hold the only copy.
+- **Verify with the test suite and tiny fixtures,** never with a real dataset build. If a check needs more than a handful of pods or about 15 minutes, shrink it to a fixture or ask first. Benchmarks on real data belong in geo-workflows.
+- Changes under `hexbuild/` or `compat/` need a line under `[Unreleased]` in `CHANGELOG.md`, or the `no-changelog` label. CI checks this.
+- Lint with the command CI uses: `ruff check hexbuild/ compat/ --select E,F,W --ignore E501`.
+
+### Merging
+
+- Squash-merge, and delete the branch.
+- **Never merge or release while `test` or `lint` is failing.** Read the failure first, even if it looks unrelated.
+- Do not chain a merge or a release onto a command that waits for CI. Wait, read the result, then merge as a separate step.
+- To close several issues from one PR, repeat the keyword: `Closes #1, closes #2`.
+- PRs do not build the Docker image; `docker.yml` runs on pushes to `main` and on tags. After merging a `Dockerfile` or dependency change, check that the build succeeded and run the new `latest` in a short Job before releasing.
+
+### Releasing
+
+Publishing a GitHub Release uploads to PyPI through trusted publishing (`release.yml`, environment `pypi`), so no token is needed. PyPI never accepts the same version twice.
+
+1. Set the new version in `pyproject.toml`, `hexbuild/__init__.py` and `docs/conf.py`.
+2. In `CHANGELOG.md`, move `[Unreleased]` into a dated section and add the version's link near the bottom.
+3. Open a PR titled `Release vX.Y.Z`, and merge it once CI is green.
+4. Create the release from the merged commit:
+   ```bash
+   gh release create vX.Y.Z --target <main sha> --title vX.Y.Z --notes-file <notes>
+   ```
+5. Check that the PyPI upload and the versioned image build both succeeded.
+
+`compat/` is the old `cng-datasets` name, a second package with its own version. Raise the version in `compat/pyproject.toml` only when that directory changes; otherwise the upload is skipped. When authors or funding change, update `CITATION.cff` and `.zenodo.json`.
+
+### Cluster behaviour to know
+
+- **DuckDB sees the host's cores, not the pod's.** NRP sets no CPU quota, so DuckDB in a 4-CPU pod can start 48 threads, and a memory-bound step then passes or fails by chance. Generated hex manifests set `CNG_POD_CPU` and the code sets DuckDB's threads from it. When a DuckDB step runs out of memory or is flaky, check `current_setting('threads')` first, and run a memory-bound reproduction more than once.
+- **S3 stalls on s3-west are not caused by our jobs.** They can take an hour or more to clear. Do not cut parallelism or shorten DuckDB's HTTP retries because of them: the long retries are what let a pod ride one out. Act only if a pod actually fails.
+
 ## Reference: Complete PAD-US Example
 
 PAD-US is a multi-layer GDB with 5 spatial layers. Each was processed with a separate workflow:
