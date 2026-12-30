@@ -150,7 +150,8 @@ class ClusterConfig:
     # overloaded its control plane, and asks for jobs of 10+ minutes; a
     # sub-h0 raster chunk runs 30-110 s, so 8 make one job of ~10 minutes.
     armada_chunks_per_job: int = 8
-    # Node affinity: "gpu-avoid" (default NRP rule) or "none" (disable)
+    # Node affinity: "gpu-avoid" (default NRP rule: default-priority pods
+    # prefer non-GPU nodes, opportunistic pods go anywhere, #421) or "none".
     node_affinity: str = "gpu-avoid"
     # Labels every generated pod must run on, written as the pod's
     # nodeSelector, e.g. {"kubernetes.io/arch": "amd64"}. gpu-avoid matches an
@@ -283,22 +284,41 @@ def _s3_env_vars(config: ClusterConfig) -> List[Dict[str, Any]]:
     ]
 
 
-def _node_affinity_spec(config: ClusterConfig) -> Optional[Dict[str, Any]]:
-    """Return the affinity dict for pod specs, or None to omit affinity."""
-    if config.node_affinity == "none":
+def _is_preemptible(priority_class: Optional[str]) -> bool:
+    """Whether pods of *priority_class* are preempted for other work. NRP's
+    ``opportunistic`` runs at priority -2000000000, below everyone."""
+    return bool(priority_class) and priority_class.startswith("opportunistic")
+
+
+def _node_affinity_spec(config: ClusterConfig,
+                        priority_class: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """The affinity for a pod of *priority_class*, or None to omit it.
+
+    gpu-avoid follows NRP's guidance for CPU work on GPU nodes (#421):
+
+    * A preemptible pod (opportunistic) gets none. It may use idle CPU on a
+      GPU node, and GPU users preempt it when they need the node. A required
+      rule shut such jobs out of 162 of NRP's 541 nodes: with the cluster
+      full, a 192-chunk hex job placed about 20 pods, and an 8-pod PMTiles
+      job none in 74 minutes.
+    * A default-priority pod gets a *preferred* rule (weight 100). It cannot
+      be preempted, so it should not strand a node's GPUs, but it may still
+      land on a GPU node when nothing else is free. CPU-only nodes are few.
+    """
+    if config.node_affinity == "none" or _is_preemptible(priority_class):
         return None
-    # Default: avoid NVIDIA GPU nodes (NRP NFD label)
     return {
         "nodeAffinity": {
-            "requiredDuringSchedulingIgnoredDuringExecution": {
-                "nodeSelectorTerms": [{
+            "preferredDuringSchedulingIgnoredDuringExecution": [{
+                "weight": 100,
+                "preference": {
                     "matchExpressions": [{
                         "key": "feature.node.kubernetes.io/pci-10de.present",
                         "operator": "NotIn",
                         "values": ["true"],
                     }]
-                }]
-            }
+                },
+            }]
         }
     }
 
@@ -307,7 +327,7 @@ def _apply_scheduling(pod_spec: Dict[str, Any], config: ClusterConfig) -> None:
     """Mutate pod_spec in place: add priorityClassName and affinity from config."""
     if config.priority_class:
         pod_spec["priorityClassName"] = config.priority_class
-    affinity = _node_affinity_spec(config)
+    affinity = _node_affinity_spec(config, pod_spec.get("priorityClassName"))
     if affinity is not None:
         pod_spec["affinity"] = affinity
     if config.node_selector:
@@ -4227,20 +4247,9 @@ def generate_sync_job(
             "template": {
                 "metadata": {"labels": {"k8s-app": job_name}},
                 "spec": {
+                    # Opportunistic, so no GPU-node affinity: it may use
+                    # idle CPU on a GPU node and is preempted for GPU work (#421).
                     "priorityClassName": "opportunistic",
-                    "affinity": {
-                        "nodeAffinity": {
-                            "requiredDuringSchedulingIgnoredDuringExecution": {
-                                "nodeSelectorTerms": [{
-                                    "matchExpressions": [{
-                                        "key": "feature.node.kubernetes.io/pci-10de.present",
-                                        "operator": "NotIn",
-                                        "values": ["true"]
-                                    }]
-                                }]
-                            }
-                        }
-                    },
                     "restartPolicy": "Never",
                     "containers": [{
                         "name": "sync-task",
