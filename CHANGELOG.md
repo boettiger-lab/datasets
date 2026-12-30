@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-30
+
 ### Changed
 - **The package is now `hexbuild`** (#427): `pip install hexbuild`, `import hexbuild`, and the `hexbuild` and `hexbuild-convert-to-parquet` commands. Generated jobs call the new command, so they need an image from this release or later.
 - **The old names still work.** `cng-datasets` on PyPI now installs `hexbuild` and provides the `cng-datasets` and `cng-convert-to-parquet` commands and the `cng_datasets` module, which is the same module as `hexbuild` and not a copy. The Docker image includes both. Cluster profiles in `~/.config/cng-datasets/profiles/` are still read, after `~/.config/hexbuild/profiles/`.
@@ -556,6 +558,7 @@ First release published to PyPI (`pip install cng-datasets`) via trusted publish
 - Resolution override behavior with helpful messages
 - Memory efficiency for large polygon processing
 
+[0.23.0]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.23.0
 [0.22.13]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.22.13
 [0.22.12]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.12
 [0.22.11]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.11
