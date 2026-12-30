@@ -2,7 +2,7 @@
 
 Nothing used to record it. A published hex partition carried no trace of the
 code that produced it, and because generated manifests pin
-`ghcr.io/boettiger-lab/datasets:latest` — rebuilt on every push to `main` — the
+`ghcr.io/schmidtdse/hexbuild:latest` — rebuilt on every push to `main` — the
 version that ran was not even a released one: it was whatever `main` happened
 to be when the pod pulled the image.
 

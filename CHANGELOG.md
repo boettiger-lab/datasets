@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **The repository moved to `SchmidtDSE/hexbuild`** (#427). Links, the docs site (https://schmidtdse.github.io/hexbuild/) and the default `git_repo` of the vector and raster workflows use the new address. New images are published as `ghcr.io/schmidtdse/hexbuild`; `ghcr.io/boettiger-lab/datasets` stays available but is no longer updated. The package is still `cng-datasets`.
+- **The repository moved to `SchmidtDSE/hexbuild`** (#427). Links, the docs site (https://schmidtdse.github.io/hexbuild/) and the default `git_repo` of the vector and raster workflows use the new address. Images are now published as `ghcr.io/schmidtdse/hexbuild`, which generated jobs pull by default. `ghcr.io/boettiger-lab/datasets` keeps every version up to 0.22.12 but is no longer updated, so its `latest` gets no further fixes: regenerate or repoint manifests that name it. The package is still `cng-datasets`.
 
 ## [0.22.12] - 2026-12-30
 

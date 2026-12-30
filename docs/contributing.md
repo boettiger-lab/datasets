@@ -11,10 +11,10 @@ git clone https://github.com/SchmidtDSE/hexbuild.git
 cd hexbuild
 ```
 
-2. **Work in the project's Docker image.** GDAL, PROJ, exactextract and DuckDB are built into `ghcr.io/boettiger-lab/datasets`, and the tests expect that stack. Mount your checkout and install it over the image's copy:
+2. **Work in the project's Docker image.** GDAL, PROJ, exactextract and DuckDB are built into `ghcr.io/schmidtdse/hexbuild`, and the tests expect that stack. Mount your checkout and install it over the image's copy:
 
 ```bash
-docker run --rm -it -v "$PWD":/app -w /app ghcr.io/boettiger-lab/datasets:latest \
+docker run --rm -it -v "$PWD":/app -w /app ghcr.io/schmidtdse/hexbuild:latest \
   bash -c 'pip install -q -e ".[dev]" && python -m pytest tests/ -q'
 ```
 

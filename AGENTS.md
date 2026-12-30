@@ -21,7 +21,7 @@ You are taking source geospatial data and producing three outputs per dataset:
 
 You do **not** process data locally. You generate Kubernetes jobs that do the processing on the cluster.
 
-The `cng-datasets` CLI and all its dependencies (GDAL, PROJ, exactextract, ...) are provided by the project's Docker image — there is no local virtualenv. Run the CLI from the image, e.g. `docker run --rm -v "$PWD":/app -w /app ghcr.io/boettiger-lab/datasets:latest cng-datasets ...`. The `cng-datasets ...` commands below are what you run inside that container.
+The `cng-datasets` CLI and all its dependencies (GDAL, PROJ, exactextract, ...) are provided by the project's Docker image — there is no local virtualenv. Run the CLI from the image, e.g. `docker run --rm -v "$PWD":/app -w /app ghcr.io/schmidtdse/hexbuild:latest cng-datasets ...`. The `cng-datasets ...` commands below are what you run inside that container.
 
 ## How To Process a Dataset
 
@@ -223,7 +223,7 @@ kubectl get jobs | grep <name>
 
 When fixing a bug in `cng_datasets/`:
 
-1. **Reproduce first.** Run the issue's MRE against the released image (`ghcr.io/boettiger-lab/datasets:<version>`) *before* writing code. Issues filed against old versions are often already fixed.
+1. **Reproduce first.** Run the issue's MRE against the released image (`ghcr.io/schmidtdse/hexbuild:<version>`, or `ghcr.io/boettiger-lab/datasets:<version>` up to 0.22.12) *before* writing code. Issues filed against old versions are often already fixed.
 2. **Test the branch on the cluster.** Push the branch, then run a short Job on the image that clones it, installs it over the image's copy, and runs the MRE and the relevant tests:
 
 ```yaml
@@ -240,7 +240,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: worker
-          image: ghcr.io/boettiger-lab/datasets:latest
+          image: ghcr.io/schmidtdse/hexbuild:latest
           command: ["bash", "-c"]
           args:
             - |

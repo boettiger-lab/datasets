@@ -10,7 +10,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/boettiger-lab/datasets:latest
+      image: ghcr.io/schmidtdse/hexbuild:latest
     
     steps:
     - uses: actions/checkout@v4

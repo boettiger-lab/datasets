@@ -2464,7 +2464,7 @@ class RasterProcessor:
                 f"does not.\n"
                 f"  Each h0 is warped clipped to its own boundary, so there is no "
                 f"fallback within this method.\n"
-                f"  Run in the project image (ghcr.io/boettiger-lab/datasets:latest), "
+                f"  Run in the project image (ghcr.io/schmidtdse/hexbuild:latest), "
                 f"or upgrade GDAL.\n"
                 f"  method='exact-extract' works on this GDAL, but it is a different "
                 f"aggregation — one area-weighted row per cell, rather than one row "

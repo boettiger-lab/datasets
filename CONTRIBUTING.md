@@ -67,9 +67,9 @@ docker run --rm -v $(pwd):/workspace -w /workspace cng-datasets \
 Or use the pre-built image:
 
 ```bash
-docker pull ghcr.io/boettiger-lab/datasets:latest
+docker pull ghcr.io/schmidtdse/hexbuild:latest
 docker run --rm -v $(pwd):/workspace -w /workspace \
-  ghcr.io/boettiger-lab/datasets:latest \
+  ghcr.io/schmidtdse/hexbuild:latest \
   bash -c "pip install -e '.[dev,raster]' && pytest tests/ -v"
 ```
 

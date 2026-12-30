@@ -16,7 +16,7 @@ Do NOT read or modify `cng_datasets/` source code unless you are fixing a bug in
 This project is Docker-based — there is no local virtualenv. Run the `cng-datasets` CLI from the project's version-stable image, which pins every dependency (GDAL, PROJ, exactextract, h3, ...). The image is the source of truth for what's installed; don't assume versions:
 
 ```bash
-docker run --rm -v "$PWD":/app -w /app ghcr.io/boettiger-lab/datasets:latest \
+docker run --rm -v "$PWD":/app -w /app ghcr.io/schmidtdse/hexbuild:latest \
   cng-datasets workflow --dataset <name> ...
 ```
 

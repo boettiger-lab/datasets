@@ -65,7 +65,7 @@ def _make_indexed_job(name="hex-job", namespace="biodiversity", completions=5):
                     "restartPolicy": "Never",
                     "containers": [{
                         "name": "hex-task",
-                        "image": "ghcr.io/boettiger-lab/datasets:latest",
+                        "image": "ghcr.io/schmidtdse/hexbuild:latest",
                         "command": ["bash", "-c", "cng-datasets vector --chunk-id ${JOB_COMPLETION_INDEX} --chunk-size 100"],
                         "resources": {
                             "requests": {"cpu": "4", "memory": "8Gi"},

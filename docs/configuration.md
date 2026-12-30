@@ -339,7 +339,7 @@ cng-datasets storage cors \
 ### Build Custom Image
 
 ```dockerfile
-FROM ghcr.io/boettiger-lab/datasets:latest
+FROM ghcr.io/schmidtdse/hexbuild:latest
 
 # Add custom dependencies
 RUN pip install my-package
@@ -355,7 +355,7 @@ COPY scripts/ /app/
 docker run --rm \
   -v ~/.aws:/root/.aws:ro \
   -v $(pwd):/data \
-  ghcr.io/boettiger-lab/datasets:latest \
+  ghcr.io/schmidtdse/hexbuild:latest \
   cng-datasets raster --input /data/input.tif
 
 # Use environment variables
@@ -363,7 +363,7 @@ docker run --rm \
   -e AWS_ACCESS_KEY_ID \
   -e AWS_SECRET_ACCESS_KEY \
   -v $(pwd):/data \
-  ghcr.io/boettiger-lab/datasets:latest \
+  ghcr.io/schmidtdse/hexbuild:latest \
   cng-datasets raster --input /data/input.tif
 ```
 
