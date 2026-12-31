@@ -1010,8 +1010,9 @@ def split_dateline_wkb(wkb: bytes) -> bytes:
     ST_Transform with vertices on both sides, joined the long way round
     (issue #274). Shifting the negative longitudes by 360 makes it continuous
     again; it is then cut at 180 and the eastern piece shifted back. A
-    feature still wider than 180° after the shift genuinely spans that much
-    and is returned unchanged.
+    feature still 180° wide or more after the shift may cross or not, so its
+    lines and rings are followed vertex by vertex instead (issue #436; see
+    _split_wide). One that does not cross is returned unchanged.
 
     DuckDB spatial has no antimeridian split, and GDAL's WRAPDATELINE leaves
     some projections unsplit (EPSG:3338, Alaska Albers), so this is done here.
@@ -1041,7 +1042,8 @@ def split_dateline_wkb(wkb: bytes) -> bytes:
         shifted = shapely.make_valid(shifted)
     xmin, _, xmax, _ = shifted.bounds
     if xmax - xmin >= 180:
-        return wkb
+        split = _split_wide(geom)
+        return wkb if split is None else shapely.to_wkb(split)
     west = shifted.intersection(shapely.box(xmin, -90, 180, 90))
     east = affinity.translate(
         shifted.intersection(shapely.box(180, -90, xmax, 90)), xoff=-360)
@@ -1057,16 +1059,26 @@ def _polygon_parts(geom) -> list:
     return []
 
 
-def _unwrap_ring(ring):
-    """A ring's (lon, lat) coordinates with each step taken the short way
-    round, so longitude runs continuously past ±180, and the ring's net
-    change in longitude: 0 for an ordinary ring, ±360 for one round a pole."""
+def _unwrap(geom, wrap_over: float = 180.0):
+    """The (lon, lat) coordinates of a line or ring, with longitude running
+    continuously past ±180. A step longer than *wrap_over* degrees is read as
+    going the short way round, and later vertices move by 360 to match. Only
+    whole turns are added, so a path that never wraps keeps its coordinates
+    exactly."""
     import numpy as np
     import shapely
-    xy = shapely.get_coordinates(ring)
-    steps = (np.diff(xy[:, 0]) + 180.0) % 360.0 - 180.0
-    lon = xy[0, 0] + np.concatenate([[0.0], np.cumsum(steps)])
-    return np.column_stack([lon, xy[:, 1]]), lon[-1] - lon[0]
+    xy = shapely.get_coordinates(geom)
+    step = np.diff(xy[:, 0])
+    turns = np.where(np.abs(step) > wrap_over, -np.sign(step), 0.0)
+    xy[1:, 0] += 360.0 * np.cumsum(turns)
+    return xy
+
+
+def _unwrap_ring(ring):
+    """A ring's unwrapped coordinates (see _unwrap) and its net change in
+    longitude: 0 for an ordinary ring, ±360 for one round a pole."""
+    xy = _unwrap(ring)
+    return xy, xy[-1, 0] - xy[0, 0]
 
 
 def _winds_round_a_pole(geom) -> bool:
@@ -1077,14 +1089,14 @@ def _winds_round_a_pole(geom) -> bool:
                for r in [p.exterior, *p.interiors])
 
 
-def _ring_as_polygon(ring):
+def _ring_as_polygon(ring, wrap_over: float = 180.0):
     """A ring as a polygon in an unwrapped longitude frame. A ring round a
     pole becomes the cap it bounds: its path from lon0 to lon0 ± 360 is closed
     along the pole on the side of its own latitudes (issue #322)."""
     import numpy as np
     import shapely
-    xy, winding = _unwrap_ring(ring)
-    if abs(winding) > 180:
+    xy = _unwrap(ring, wrap_over)
+    if abs(xy[-1, 0] - xy[0, 0]) > 180:
         pole = 90.0 if xy[:, 1].mean() > 0 else -90.0
         xy = np.vstack([xy, [[xy[-1, 0], pole], [xy[0, 0], pole], xy[0]]])
     poly = shapely.Polygon(xy)
@@ -1119,13 +1131,80 @@ def _split_polar(geom):
     latitudes, which is the enclosed one for any ring that lies in a single
     hemisphere.
     """
+    return _split_rings(_polygon_parts(geom))
+
+
+def _split_rings(polygons, wrap_over: float = 180.0):
+    """Polygons cut into -180..180, each ring unwrapped on its own."""
     import shapely
     parts = []
-    for poly in _polygon_parts(geom):
-        shell = _wrap_to_world(_ring_as_polygon(poly.exterior))
-        holes = [_wrap_to_world(_ring_as_polygon(r)) for r in poly.interiors]
+    for poly in polygons:
+        shell = _wrap_to_world(_ring_as_polygon(poly.exterior, wrap_over))
+        holes = [_wrap_to_world(_ring_as_polygon(r, wrap_over)) for r in poly.interiors]
         parts.append(shell.difference(shapely.union_all(holes)) if holes else shell)
     return shapely.union_all(parts)
+
+
+# In a feature 180° wide or more, a step in longitude longer than this is read
+# as crossing 180°. A crossing in a reprojected feature is a jump of nearly
+# 360°. A step between 180° and this could be a long edge in a sparse feature,
+# so it is kept as written.
+_WIDE_WRAP_OVER = 270.0
+
+
+def _split_wide(geom):
+    """A (lon, lat) line or polygon 180° wide or more, cut at 180° wherever it
+    crosses, or None when it never does (issue #436).
+
+    The width of such a feature cannot tell a crosser (100 to 300) from one
+    that spans as much without crossing (-100 to 100), but its path can: only
+    a crosser leaves -180..180 once longitude is unwrapped. Each part is judged
+    on its own, so a small crossing part is also found in a feature whose
+    other parts are far away. Types other than lines and polygons give None.
+    """
+    import shapely
+    polygons = _polygon_parts(geom)
+    if polygons:
+        paths = [_unwrap(r, _WIDE_WRAP_OVER)
+                 for p in polygons for r in [p.exterior, *p.interiors]]
+        # A ring that does not close was read wrongly: rings round a pole never
+        # reach this function, so only a sparse ring can look like one.
+        if (any(xy[0, 0] != xy[-1, 0] for xy in paths)
+                or not any(_leaves_world(xy) for xy in paths)):
+            return None
+        return _split_rings(polygons, _WIDE_WRAP_OVER)
+    if geom.geom_type in ("LineString", "MultiLineString"):
+        paths = [_unwrap(line, _WIDE_WRAP_OVER) for line in shapely.get_parts(geom)]
+        if not any(_leaves_world(xy) for xy in paths):
+            return None
+        return shapely.MultiLineString([piece for xy in paths for piece in _cut_path(xy)])
+    return None
+
+
+def _leaves_world(xy) -> bool:
+    """Whether an unwrapped path runs outside -180..180."""
+    return bool(xy[:, 0].min() < -180 or xy[:, 0].max() > 180)
+
+
+def _cut_path(xy) -> list:
+    """Cut an unwrapped path at every odd multiple of 180° it crosses, each
+    piece moved into -180..180. The pieces keep the path's order and
+    direction, and a stretch covered twice (a track past a full turn) stays
+    twice, which a GEOS intersection would merge."""
+    import numpy as np
+    x0, x1 = xy[:-1, 0], xy[1:, 0]
+    # The first boundary east of each edge's western end. No edge is long
+    # enough to reach a second one.
+    bound = 360.0 * np.floor((np.minimum(x0, x1) + 180.0) / 360.0) + 180.0
+    at = np.flatnonzero(np.maximum(x0, x1) > bound)
+    share = (bound[at] - x0[at]) / (x1[at] - x0[at])
+    lat = xy[at, 1] + share * (xy[at + 1, 1] - xy[at, 1])
+    xy = np.insert(xy, at + 1, np.column_stack([bound[at], lat]), axis=0)
+    # Every edge now lies in one 360° world
+    world = np.floor(((xy[:-1, 0] + xy[1:, 0]) / 2 + 180.0) / 360.0)
+    starts = np.concatenate([[0], np.flatnonzero(np.diff(world)) + 1])
+    ends = np.concatenate([starts[1:], [len(world)]])
+    return [xy[a:b + 1] - [360.0 * world[a], 0.0] for a, b in zip(starts, ends)]
 
 
 def register_dateline_split(con) -> None:
@@ -1142,10 +1221,17 @@ def geometry_sql(raw_geom: str, source_crs: Optional[str], target_crs: str,
     wrap_dateline (issue #274), simplified when asked (issue #132), and
     repaired with ST_MakeValid.
 
+    The output is always 2D. Layers that declare Z or M are flattened before
+    they are read, but a GeoParquet source, or a layer of generic type, can
+    still carry them here. The antimeridian split is 2D, so such a file came
+    out with Z on some features and not on others (issue #437).
+
     Every source goes through this, whether read with ST_Read or, for a
     GeoParquet source, with read_parquet (issue #327), so the two paths
     cannot drift apart.
     """
+    raw_geom = f"ST_Force2D({raw_geom})"
+
     # Determine geometry transformation
     if source_crs and source_crs != target_crs:
         # Need to reproject. DuckDB's ST_Transform honours each CRS's *authority* axis
@@ -1170,8 +1256,8 @@ def geometry_sql(raw_geom: str, source_crs: Optional[str], target_crs: str,
         )
         if wrap_dateline:
             # A crosser comes out of ST_Transform wider than 180°. The split
-            # leaves a feature that is genuinely that wide alone, so the bbox
-            # test only decides which features take the slower path.
+            # leaves a feature that spans that much without crossing alone, so
+            # the bbox test only decides which features take the slower path.
             geom_inner = (
                 f"(CASE WHEN ST_XMax({geom_inner}) - ST_XMin({geom_inner}) > 180 "
                 f"THEN ST_GeomFromWKB({DATELINE_UDF}(ST_AsWKB({geom_inner}))) "

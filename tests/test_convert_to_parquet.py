@@ -2413,6 +2413,147 @@ class TestAntimeridianSplit:
         assert crosser.area == pytest.approx(west.area, rel=0.01)
 
 
+class TestWideAntimeridianCrossers:
+    """A feature that crosses 180° and is 180° wide or more is split there too
+    (issue #436). It was taken for one that spans as much without crossing, so
+    it kept an edge the long way round: a 200° line gained hex cells along the
+    rest of its parallel, and a 200° polygon lost most of its own."""
+
+    @staticmethod
+    def _wrap(lon):
+        import numpy as np
+        return (np.asarray(lon) + 180) % 360 - 180
+
+    def _line(self, a, b, lat=-70.0):
+        import numpy as np
+        lon = np.linspace(a, b, int(b - a) * 4 + 1)
+        return np.column_stack([self._wrap(lon), np.full(len(lon), lat)])
+
+    def _ring(self, a, b, south=-72.0, north=-68.0):
+        import numpy as np
+        return np.concatenate([self._line(a, b, south), self._line(a, b, north)[::-1],
+                               self._line(a, b, south)[:1]])
+
+    @staticmethod
+    def _split(geom):
+        import shapely
+        from hexbuild.vector.convert_to_parquet import split_dateline_wkb
+        return shapely.from_wkb(split_dateline_wkb(shapely.to_wkb(geom)))
+
+    @staticmethod
+    def _longest_step(geom):
+        """The longest step in longitude along any line or ring."""
+        import numpy as np
+        import shapely
+        lines = [r for p in shapely.get_parts(geom)
+                 for r in ([p.exterior, *p.interiors] if p.geom_type == "Polygon" else [p])]
+        return max(np.abs(np.diff(shapely.get_coordinates(x)[:, 0])).max() for x in lines)
+
+    @pytest.mark.parametrize("a,b", [(100, 300), (10, 350), (-300, -100), (170, 380), (0, 400), (0, 800)])
+    def test_line_is_cut_and_keeps_its_length(self, a, b):
+        import shapely
+        out = self._split(shapely.LineString(self._line(a, b)))
+        assert out.geom_type == "MultiLineString"
+        assert -180 <= out.bounds[0] and out.bounds[2] <= 180
+        assert self._longest_step(out) < 1
+        assert out.length == pytest.approx(b - a)
+
+    def test_line_keeps_its_direction_and_the_latitude_of_the_cut(self):
+        import shapely
+        out = self._split(shapely.LineString(
+            [(100, 0), (170, 0), (-170, 10), (-100, 10), (-60, 10)]))
+        assert [list(p.coords) for p in out.geoms] == [
+            [(100, 0), (170, 0), (180, 5)], [(-180, 5), (-170, 10), (-100, 10), (-60, 10)]]
+
+    @pytest.mark.parametrize("a,b", [(100, 300), (10, 350), (-300, -100)])
+    def test_polygon_is_cut_and_keeps_its_area(self, a, b):
+        import shapely
+        out = self._split(shapely.Polygon(self._ring(a, b)))
+        assert out.is_valid and out.geom_type == "MultiPolygon"
+        assert out.area == pytest.approx(4 * (b - a))
+        assert max(p.bounds[2] - p.bounds[0] for p in out.geoms) < 180.1
+
+    def test_hole_across_180_is_kept(self):
+        import shapely
+        out = self._split(shapely.Polygon(self._ring(100, 300), [self._ring(175, 185, -71, -69)]))
+        assert out.is_valid
+        assert out.area == pytest.approx(800 - 20)
+        assert not out.contains(shapely.Point(179, -70)) and not out.contains(shapely.Point(-179, -70))
+
+    def test_small_crossing_part_of_a_wide_multipolygon(self):
+        """The other parts made the whole feature wide, so this was missed."""
+        import shapely
+        out = self._split(shapely.MultiPolygon(
+            [shapely.Polygon(self._ring(*s)) for s in ((178, 182), (-90, -80), (80, 90))]))
+        assert out.is_valid
+        assert out.area == pytest.approx(4 * 24)
+        assert max(p.bounds[2] - p.bounds[0] for p in out.geoms) < 11
+
+    def test_wide_features_that_do_not_cross_are_unchanged(self):
+        import shapely
+        from hexbuild.vector.convert_to_parquet import split_dateline_wkb
+        world = [(x, -10) for x in range(-180, 181)] + [(x, 10) for x in range(180, -181, -1)]
+        for geom in (shapely.LineString(self._line(-100, 100)),
+                     shapely.Polygon(self._ring(-100, 100)),
+                     shapely.Polygon(world),
+                     shapely.MultiPoint([(-170, 0), (0, 0), (170, 0)]),
+                     # Sparse edges that could be read either way
+                     shapely.Polygon([(-140, 0), (60, 0), (5, 3), (60, 9),
+                                      (140, 10), (-140, 10)])):
+            wkb = shapely.to_wkb(geom)
+            assert split_dateline_wkb(wkb) == wkb
+
+    @pytest.mark.timeout(30)
+    def test_convert_from_a_polar_crs(self, tmp_path):
+        import geopandas as gpd
+        import shapely
+        from pyproj import Transformer
+        to_polar = Transformer.from_crs(4326, 3031, always_xy=True)
+
+        def project(xy):
+            return list(zip(*to_polar.transform(xy[:, 0], xy[:, 1])))
+        src, out = str(tmp_path / "src.gpkg"), str(tmp_path / "out.parquet")
+        gpd.GeoDataFrame(
+            {"name": ["line", "polygon", "stays"]},
+            geometry=[shapely.LineString(project(self._line(100, 300))),
+                      shapely.Polygon(project(self._ring(100, 300))),
+                      shapely.LineString(project(self._line(-100, 100)))],
+            crs=3031).to_file(src)
+        convert_to_parquet(source_url=src, destination=out, progress=False)
+        con = duckdb.connect()
+        con.execute("LOAD spatial")
+        got = {n: shapely.from_wkb(bytes(w)) for n, w in con.execute(
+            f"SELECT name, ST_AsWKB(geom) FROM '{out}'").fetchall()}
+        assert got["line"].length == pytest.approx(200, abs=0.01)
+        assert got["polygon"].area == pytest.approx(800, rel=0.001)
+        assert got["stays"].geom_type == "LineString"
+        assert got["stays"].length == pytest.approx(200, abs=0.01)
+        assert max(self._longest_step(g) for g in (got["line"], got["stays"])) < 1
+
+
+class TestOutputIsTwoDimensional:
+    """Every feature is written in 2D. The antimeridian split dropped Z from
+    the features it cut while the rest of the file kept it (issue #437)."""
+
+    @pytest.mark.timeout(30)
+    @pytest.mark.parametrize("crs", [3338, 4326])
+    def test_geoparquet_source_with_z(self, tmp_path, crs):
+        import geopandas as gpd
+        import shapely
+        from pyproj import Transformer
+        project = Transformer.from_crs(4326, crs, always_xy=True).transform
+        # One line across 180° and one west of it
+        lines = [shapely.LineString([(*project((x + 180) % 360 - 180, 53), 100.0) for x in lons])
+                 for lons in ([179, 179.5, 180.5, 181], [170, 171, 172])]
+        src, out = str(tmp_path / "src.parquet"), str(tmp_path / "out.parquet")
+        gpd.GeoDataFrame({"name": ["crosser", "west"]}, geometry=lines, crs=crs).to_parquet(src)
+        convert_to_parquet(source_url=src, destination=out, progress=False)
+        got = gpd.read_parquet(out)
+        assert len(got) == 2
+        assert not got.geometry.has_z.any()
+        assert got.crs.to_epsg() == 4326 or got.crs.to_string() == "OGC:CRS84"
+
+
 class TestSpatialOrder:
     """Rows are written in Hilbert order, with _cng_fid numbered in it (issue #276)."""
 
