@@ -2496,10 +2496,7 @@ class TestWideAntimeridianCrossers:
         for geom in (shapely.LineString(self._line(-100, 100)),
                      shapely.Polygon(self._ring(-100, 100)),
                      shapely.Polygon(world),
-                     shapely.MultiPoint([(-170, 0), (0, 0), (170, 0)]),
-                     # Sparse edges that could be read either way
-                     shapely.Polygon([(-140, 0), (60, 0), (5, 3), (60, 9),
-                                      (140, 10), (-140, 10)])):
+                     shapely.MultiPoint([(-170, 0), (0, 0), (170, 0)])):
             wkb = shapely.to_wkb(geom)
             assert split_dateline_wkb(wkb) == wkb
 
@@ -2529,6 +2526,94 @@ class TestWideAntimeridianCrossers:
         assert got["stays"].geom_type == "LineString"
         assert got["stays"].length == pytest.approx(200, abs=0.01)
         assert max(self._longest_step(g) for g in (got["line"], got["stays"])) < 1
+
+
+class TestLongEdgesFollowTheSource:
+    """An edge longer than 180° in the reprojected result is followed in the
+    source, where it is straight, to see whether it crosses 180° (issue #438).
+    Four-corner boxes from EPSG:3857 and EPSG:4269 were read as crossing: a
+    world box came out empty, and -170..170 as the 20° on the other side."""
+
+    BOXES = [(-180, 180), (-179, 179), (-170, 170), (-120, 120), (-100, 100), (-80, 80)]
+
+    @staticmethod
+    def _convert(tmp_path, geoms, crs):
+        import geopandas as gpd
+        src, out = str(tmp_path / "src.gpkg"), str(tmp_path / "out.parquet")
+        gpd.GeoDataFrame({"i": range(len(geoms))}, geometry=geoms, crs=4326).to_crs(crs).to_file(src)
+        convert_to_parquet(source_url=src, destination=out, progress=False)
+        return gpd.read_parquet(out).sort_values("i").geometry.tolist(), out
+
+    @pytest.mark.timeout(30)
+    @pytest.mark.parametrize("crs", [3857, 4269])
+    def test_wide_boxes_keep_their_shape(self, tmp_path, crs):
+        from shapely.geometry import box
+        got, _ = self._convert(tmp_path, [box(a, 0, b, 10) for a, b in self.BOXES], crs)
+        for g, (a, b) in zip(got, self.BOXES):
+            assert g.is_valid
+            assert g.area == pytest.approx(10 * (b - a), rel=1e-6), (a, b)
+            assert g.symmetric_difference(box(a, 0, b, 10)).area < 1e-4
+
+    @pytest.mark.timeout(30)
+    def test_wide_box_with_a_hole_and_a_long_line(self, tmp_path):
+        import shapely
+        from shapely.geometry import box
+        got, _ = self._convert(tmp_path, [
+            box(-170, 0, 170, 10).difference(box(-150, 2, 150, 8)),
+            shapely.LineString([(-170, 0), (170, 10)])], 3857)
+        assert got[0].area == pytest.approx(3400 - 1800, rel=1e-6)
+        assert got[1].geom_type == "LineString"
+        assert got[1].bounds == pytest.approx((-170, 0, 170, 10))
+
+    @pytest.mark.timeout(30)
+    def test_sparse_crosser_is_still_split(self, tmp_path):
+        """Corners alone, in a CRS where the edges do cross 180°."""
+        from shapely.geometry import box
+        import geopandas as gpd
+        x0, y0, x1, y1 = -2.2e6, 4e5, -1.6e6, 9e5   # EPSG:3338, the Aleutians
+        src, out = str(tmp_path / "src.gpkg"), str(tmp_path / "out.parquet")
+        gdf = gpd.GeoDataFrame({"i": [0]}, geometry=[box(x0, y0, x1, y1)], crs=3338)
+        gdf.to_file(src)
+        lons = gdf.to_crs(4326).geometry[0].exterior.xy[0]
+        assert min(lons) < -170 and max(lons) > 170, "the fixture crosses"
+        convert_to_parquet(source_url=src, destination=out, progress=False)
+        g = gpd.read_parquet(out).geometry[0]
+        assert g.geom_type == "MultiPolygon" and g.is_valid
+        assert max(p.bounds[2] - p.bounds[0] for p in g.geoms) < 15
+
+    @pytest.mark.parametrize("exceptions", [False, True])
+    def test_point_outside_the_projection_is_not_an_error(self, exceptions):
+        import numpy as np
+        from osgeo import osr
+        from hexbuild.vector.convert_to_parquet import _lon_transformer
+        before = osr.GetUseExceptions()
+        (osr.UseExceptions if exceptions else osr.DontUseExceptions)()
+        try:
+            lon = _lon_transformer("ESRI:54009", "EPSG:4326", 0)(
+                np.array([[0.0, 0.0], [1.7e7, 8.9e6], [1e6, 1e6]]))
+        finally:
+            (osr.UseExceptions if before else osr.DontUseExceptions)()
+        assert lon[0] == pytest.approx(0) and lon[2] == pytest.approx(10.04, abs=0.01)
+        assert not np.isfinite(lon[1])
+
+    @pytest.mark.timeout(60)
+    def test_wide_box_fills_its_own_cells(self, tmp_path):
+        """The kept long edges must not look like a crossing to the hex step."""
+        from shapely.geometry import box
+        from hexbuild.vector.h3_tiling import geom_to_h3_cells, setup_duckdb_connection
+        _, out = self._convert(tmp_path, [box(a, 0, b, 10) for a, b in self.BOXES], 3857)
+        con = setup_duckdb_connection()
+        con.execute(f"CREATE TABLE feats AS SELECT i, geom FROM '{out}'")
+        sql = geom_to_h3_cells(con, "feats", zoom=2, keep_cols=["i"])
+        lons = con.execute(f"""
+            SELECT i, count(*), max(abs(h3_cell_to_lng(cell)))
+            FROM (SELECT i, UNNEST(h3id) AS cell FROM ({sql})) GROUP BY i ORDER BY i""").fetchall()
+        con.close()
+        world = lons[0][1]
+        assert world > 400
+        for (_, n, far), (a, b) in zip(lons, self.BOXES):
+            assert n == pytest.approx(world * (b - a) / 360, rel=0.08), (a, b)
+            assert far <= b
 
 
 class TestOutputIsTwoDimensional:
