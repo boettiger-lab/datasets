@@ -18,6 +18,7 @@ import tempfile
 import os
 import shutil
 import subprocess
+import threading
 import zipfile
 import re
 import json
@@ -1003,99 +1004,158 @@ def is_geographic_target(target_crs: str) -> bool:
     return bool(srs.IsGeographic())
 
 
-def split_dateline_wkb(wkb: bytes) -> bytes:
-    """Split a (lon, lat) geometry whose rings run the long way round at 180°.
+def split_dateline_wkb(wkb: bytes, source_wkb: Optional[bytes] = None,
+                       source_crs: Optional[str] = None,
+                       target_crs: Optional[str] = None) -> bytes:
+    """Split a reprojected (lon, lat) geometry at 180° where it crosses.
 
-    A feature that crosses 180° in a projected source comes out of
-    ST_Transform with vertices on both sides, joined the long way round
-    (issue #274). Shifting the negative longitudes by 360 makes it continuous
-    again; it is then cut at 180 and the eastern piece shifted back. A
-    feature still 180° wide or more after the shift may cross or not, so its
-    lines and rings are followed vertex by vertex instead (issue #436; see
-    _split_wide). One that does not cross is returned unchanged.
+    ST_Transform moves vertices only. A feature that crosses 180° comes out
+    with vertices on both sides, joined the long way round (issue #274), and
+    from longitudes alone an edge from -170 to 170 could run through 0° or
+    across 180°. So each edge longer than 180° is followed in the source
+    geometry, which has the same vertices, to see which way it goes (issue
+    #438). Without a source geometry it is read as going the short way.
+
+    Longitude is then unwrapped along each line and ring, and whatever leaves
+    -180..180 is cut and moved back, whatever the feature's width (issue #436).
+    A polygon that contains a pole (from a polar CRS such as EPSG:3413 or
+    EPSG:3031) has a ring that winds all the way round; it is closed along the
+    pole first (issue #322). An invalid ring is repaired before the cut,
+    because GEOS's intersection raises on it (issue #315).
+
+    An edge that really is longer than 180° gets vertices along it, on the
+    same straight line, so that the hex step does not take it for a crossing.
+    A feature with no edge longer than 180° is returned unchanged.
 
     DuckDB spatial has no antimeridian split, and GDAL's WRAPDATELINE leaves
     some projections unsplit (EPSG:3338, Alaska Albers), so this is done here.
+    """
+    import shapely
+    geom = shapely.from_wkb(wkb)
+    source = shapely.from_wkb(source_wkb) if source_wkb is not None else None
+    if source is not None and (shapely.get_num_coordinates(source)
+                               != shapely.get_num_coordinates(geom)):
+        source = None
+    to_lon = (_lon_transformer(source_crs, target_crs, threading.get_ident())
+              if source is not None else None)
+    split = _split_dateline(geom, source, to_lon)
+    return wkb if split is None else shapely.to_wkb(split)
 
-    An invalid feature (a self-intersecting ring, say) is repaired before the
-    cut, because GEOS's intersection raises on it and would abort the whole
-    conversion (issue #315). Validity is judged in the shifted frame, where
-    the feature has its true shape. The repair is ``make_valid``, the same
-    GEOS routine as the ST_MakeValid that every other feature gets after
-    reprojection, so a crosser comes out as it would anywhere else.
 
-    A polygon that contains a pole (from a polar CRS such as EPSG:3413 or
-    EPSG:3031) has a ring that winds all the way round in longitude, and no
-    shift makes it continuous. It is closed along the pole and cut into
-    -180..180 instead (issue #322; see _split_polar).
+@functools.lru_cache(maxsize=64)
+def _lon_transformer(source_crs: str, target_crs: str, thread: int):
+    """A function from source (x, y) rows to target longitudes. Kept per
+    thread, since DuckDB may call the UDF from several and the transformation
+    object is not safe to share."""
+    import numpy as np
+    from osgeo import osr
+    srs = []
+    for crs in (source_crs, target_crs):
+        ref = osr.SpatialReference()
+        ref.SetFromUserInput(crs)
+        ref.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        srs.append(ref)
+    transform = osr.CoordinateTransformation(*srs)
+    return lambda xy: np.array([p[0] for p in transform.TransformPoints(xy.tolist())])
+
+
+def _split_dateline(geom, source, to_lon):
+    """The geometry split at 180°, or None when it needs no change."""
+    import shapely
+    parts = shapely.get_parts(geom)
+    sources = shapely.get_parts(source) if source is not None else [None] * len(parts)
+    if geom.geom_type == "GeometryCollection":
+        split = [_split_dateline(p, s, to_lon) for p, s in zip(parts, sources)]
+        if all(s is None for s in split):
+            return None
+        return shapely.GeometryCollection(
+            [p if s is None else s for p, s in zip(parts, split)])
+
+    if geom.geom_type in ("LineString", "MultiLineString"):
+        paths = [_unwrap(p, s, to_lon) for p, s in zip(parts, sources)]
+        if not any(changed for _, changed in paths):
+            return None
+        pieces = [piece for xy, _ in paths for piece in _cut_path(xy)]
+        if geom.geom_type == "LineString" and len(pieces) == 1:
+            return shapely.LineString(pieces[0])
+        return shapely.MultiLineString(pieces)
+
+    if geom.geom_type in ("Polygon", "MultiPolygon"):
+        polygons = [[_unwrap(r, s, to_lon) for r, s in zip(_rings(p), _rings(q))]
+                    for p, q in zip(parts, sources)]
+        if not any(changed for rings in polygons for _, changed in rings):
+            return None
+        return shapely.union_all([_split_rings([xy for xy, _ in rings]) for rings in polygons])
+    return None
+
+
+def _rings(polygon):
+    """A polygon's rings, shell first; endless None for no polygon."""
+    import itertools
+    if polygon is None:
+        return itertools.repeat(None)
+    return [polygon.exterior, *polygon.interiors]
+
+
+def _unwrap(path, source=None, to_lon=None):
+    """A line's or ring's (lon, lat) coordinates with longitude running
+    continuously past ±180, and whether that changed anything.
+
+    Only edges longer than 180° are looked at. Whole turns are added after
+    each one that crosses 180°, so other vertices keep their exact longitude.
+    One that does not cross gets vertices at most 90° apart.
     """
     import numpy as np
     import shapely
-    from shapely import affinity
-
-    geom = shapely.from_wkb(wkb)
-    if _winds_round_a_pole(geom):
-        return shapely.to_wkb(_split_polar(geom))
-    shifted = shapely.transform(
-        geom, lambda c: np.where(c[:, :1] < 0, c + [360.0, 0.0], c))
-    if not shapely.is_valid(shifted):
-        shifted = shapely.make_valid(shifted)
-    xmin, _, xmax, _ = shifted.bounds
-    if xmax - xmin >= 180:
-        split = _split_wide(geom)
-        return wkb if split is None else shapely.to_wkb(split)
-    west = shifted.intersection(shapely.box(xmin, -90, 180, 90))
-    east = affinity.translate(
-        shifted.intersection(shapely.box(180, -90, xmax, 90)), xoff=-360)
-    return shapely.to_wkb(shapely.union(west, east))
-
-
-def _polygon_parts(geom) -> list:
-    """The polygons of a Polygon or MultiPolygon; empty for any other type."""
-    if geom.geom_type == "Polygon":
-        return [geom]
-    if geom.geom_type == "MultiPolygon":
-        return list(geom.geoms)
-    return []
-
-
-def _unwrap(geom, wrap_over: float = 180.0):
-    """The (lon, lat) coordinates of a line or ring, with longitude running
-    continuously past ±180. A step longer than *wrap_over* degrees is read as
-    going the short way round, and later vertices move by 360 to match. Only
-    whole turns are added, so a path that never wraps keeps its coordinates
-    exactly."""
-    import numpy as np
-    import shapely
-    xy = shapely.get_coordinates(geom)
+    xy = shapely.get_coordinates(path)
     step = np.diff(xy[:, 0])
-    turns = np.where(np.abs(step) > wrap_over, -np.sign(step), 0.0)
-    xy[1:, 0] += 360.0 * np.cumsum(turns)
-    return xy
+    edges = np.flatnonzero(np.abs(step) > 180)
+    if not len(edges) or not np.isfinite(xy).all():
+        return xy, False
+    turns = -np.sign(step[edges])
+    if source is not None:
+        # Follow each edge in the source CRS, where it is straight. Its points
+        # are close enough together that each step goes the short way.
+        src = shapely.get_coordinates(source)
+        a, b = src[edges], src[edges + 1]
+        t = np.linspace(0, 1, 17)[1:-1, None]
+        between = (a[:, None] + (b - a)[:, None] * t).reshape(-1, 2)
+        lon = np.column_stack([xy[edges, 0], to_lon(between).reshape(len(edges), -1),
+                               xy[edges + 1, 0]])
+        true_step = ((np.diff(lon, axis=1) + 180) % 360 - 180).sum(axis=1)
+        known = np.isfinite(true_step)
+        turns[known] = np.rint((true_step - step[edges]) / 360)[known]
+    added = np.zeros(len(step))
+    added[edges] = turns
+    xy[1:, 0] += 360.0 * np.cumsum(added)
+
+    step = np.diff(xy[:, 0])
+    pieces, start = [], 0
+    for i in np.flatnonzero(np.abs(step) > 180):
+        n = int(np.ceil(abs(step[i]) / 90))
+        pieces += [xy[start:i + 1],
+                   xy[i] + (xy[i + 1] - xy[i]) * (np.arange(1, n) / n)[:, None]]
+        start = i + 1
+    return np.concatenate([*pieces, xy[start:]]), True
 
 
-def _unwrap_ring(ring):
-    """A ring's unwrapped coordinates (see _unwrap) and its net change in
-    longitude: 0 for an ordinary ring, ±360 for one round a pole."""
-    xy = _unwrap(ring)
-    return xy, xy[-1, 0] - xy[0, 0]
+def _split_rings(rings):
+    """A polygon, given as unwrapped rings with the shell first, cut into
+    -180..180. Each ring is cut on its own before the holes are taken out, so
+    rings never have to share a longitude frame."""
+    import shapely
+    shell, *holes = [_wrap_to_world(_ring_as_polygon(xy)) for xy in rings]
+    return shell.difference(shapely.union_all(holes)) if holes else shell
 
 
-def _winds_round_a_pole(geom) -> bool:
-    """Whether any ring of a (lon, lat) polygon goes all the way round in
-    longitude, which in a valid source means it encloses a pole."""
-    return any(abs(_unwrap_ring(r)[1]) > 180
-               for p in _polygon_parts(geom)
-               for r in [p.exterior, *p.interiors])
-
-
-def _ring_as_polygon(ring, wrap_over: float = 180.0):
-    """A ring as a polygon in an unwrapped longitude frame. A ring round a
-    pole becomes the cap it bounds: its path from lon0 to lon0 ± 360 is closed
-    along the pole on the side of its own latitudes (issue #322)."""
+def _ring_as_polygon(xy):
+    """An unwrapped ring as a valid polygon. A ring round a pole becomes the
+    cap it bounds: its path from lon0 to lon0 ± 360 is closed along the pole
+    on the side of its own latitudes, which is the enclosed one for any ring
+    that lies in a single hemisphere. Read flat, such a ring encloses nothing,
+    and ST_MakeValid reduced it to lines (issue #322)."""
     import numpy as np
     import shapely
-    xy = _unwrap(ring, wrap_over)
     if abs(xy[-1, 0] - xy[0, 0]) > 180:
         pole = 90.0 if xy[:, 1].mean() > 0 else -90.0
         xy = np.vstack([xy, [[xy[-1, 0], pole], [xy[0, 0], pole], xy[0]]])
@@ -1117,75 +1177,6 @@ def _wrap_to_world(geom):
     return shapely.union_all(pieces)
 
 
-def _split_polar(geom):
-    """A (lon, lat) polygon with a ring round a pole, as valid -180..180
-    polygons.
-
-    ST_Transform out of a polar CRS writes a pole-containing polygon as a
-    ring with a vertex at every longitude. Read flat, that ring encloses
-    nothing, and ST_MakeValid reduced it to lines (a cap at 80° N came out
-    with zero area, issue #322). Here each ring is unwrapped, a ring round a
-    pole is closed along that pole, and every ring is cut into -180..180 on
-    its own before the holes are taken out, so rings never have to share a
-    longitude frame. The pole is the one on the side of the ring's own
-    latitudes, which is the enclosed one for any ring that lies in a single
-    hemisphere.
-    """
-    return _split_rings(_polygon_parts(geom))
-
-
-def _split_rings(polygons, wrap_over: float = 180.0):
-    """Polygons cut into -180..180, each ring unwrapped on its own."""
-    import shapely
-    parts = []
-    for poly in polygons:
-        shell = _wrap_to_world(_ring_as_polygon(poly.exterior, wrap_over))
-        holes = [_wrap_to_world(_ring_as_polygon(r, wrap_over)) for r in poly.interiors]
-        parts.append(shell.difference(shapely.union_all(holes)) if holes else shell)
-    return shapely.union_all(parts)
-
-
-# In a feature 180° wide or more, a step in longitude longer than this is read
-# as crossing 180°. A crossing in a reprojected feature is a jump of nearly
-# 360°. A step between 180° and this could be a long edge in a sparse feature,
-# so it is kept as written.
-_WIDE_WRAP_OVER = 270.0
-
-
-def _split_wide(geom):
-    """A (lon, lat) line or polygon 180° wide or more, cut at 180° wherever it
-    crosses, or None when it never does (issue #436).
-
-    The width of such a feature cannot tell a crosser (100 to 300) from one
-    that spans as much without crossing (-100 to 100), but its path can: only
-    a crosser leaves -180..180 once longitude is unwrapped. Each part is judged
-    on its own, so a small crossing part is also found in a feature whose
-    other parts are far away. Types other than lines and polygons give None.
-    """
-    import shapely
-    polygons = _polygon_parts(geom)
-    if polygons:
-        paths = [_unwrap(r, _WIDE_WRAP_OVER)
-                 for p in polygons for r in [p.exterior, *p.interiors]]
-        # A ring that does not close was read wrongly: rings round a pole never
-        # reach this function, so only a sparse ring can look like one.
-        if (any(xy[0, 0] != xy[-1, 0] for xy in paths)
-                or not any(_leaves_world(xy) for xy in paths)):
-            return None
-        return _split_rings(polygons, _WIDE_WRAP_OVER)
-    if geom.geom_type in ("LineString", "MultiLineString"):
-        paths = [_unwrap(line, _WIDE_WRAP_OVER) for line in shapely.get_parts(geom)]
-        if not any(_leaves_world(xy) for xy in paths):
-            return None
-        return shapely.MultiLineString([piece for xy in paths for piece in _cut_path(xy)])
-    return None
-
-
-def _leaves_world(xy) -> bool:
-    """Whether an unwrapped path runs outside -180..180."""
-    return bool(xy[:, 0].min() < -180 or xy[:, 0].max() > 180)
-
-
 def _cut_path(xy) -> list:
     """Cut an unwrapped path at every odd multiple of 180° it crosses, each
     piece moved into -180..180. The pieces keep the path's order and
@@ -1193,8 +1184,8 @@ def _cut_path(xy) -> list:
     twice, which a GEOS intersection would merge."""
     import numpy as np
     x0, x1 = xy[:-1, 0], xy[1:, 0]
-    # The first boundary east of each edge's western end. No edge is long
-    # enough to reach a second one.
+    # The first boundary east of each edge's western end. No edge is longer
+    # than 180, so none reaches a second one.
     bound = 360.0 * np.floor((np.minimum(x0, x1) + 180.0) / 360.0) + 180.0
     at = np.flatnonzero(np.maximum(x0, x1) > bound)
     share = (bound[at] - x0[at]) / (x1[at] - x0[at])
@@ -1209,7 +1200,8 @@ def _cut_path(xy) -> list:
 
 def register_dateline_split(con) -> None:
     """Register DATELINE_UDF (split_dateline_wkb) on a DuckDB connection."""
-    con.create_function(DATELINE_UDF, split_dateline_wkb, ["BLOB"], "BLOB",
+    con.create_function(DATELINE_UDF, split_dateline_wkb,
+                        ["BLOB", "BLOB", "VARCHAR", "VARCHAR"], "BLOB",
                         side_effects=False)
 
 
@@ -1260,7 +1252,8 @@ def geometry_sql(raw_geom: str, source_crs: Optional[str], target_crs: str,
             # the bbox test only decides which features take the slower path.
             geom_inner = (
                 f"(CASE WHEN ST_XMax({geom_inner}) - ST_XMin({geom_inner}) > 180 "
-                f"THEN ST_GeomFromWKB({DATELINE_UDF}(ST_AsWKB({geom_inner}))) "
+                f"THEN ST_GeomFromWKB({DATELINE_UDF}(ST_AsWKB({geom_inner}), "
+                f"ST_AsWKB({raw_geom}), {_sql_string(source_crs)}, {_sql_string(target_crs)})) "
                 f"ELSE {geom_inner} END)"
             )
     else:
