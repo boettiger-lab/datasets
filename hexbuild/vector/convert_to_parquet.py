@@ -1056,7 +1056,21 @@ def _lon_transformer(source_crs: str, target_crs: str, thread: int):
         ref.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
         srs.append(ref)
     transform = osr.CoordinateTransformation(*srs)
-    return lambda xy: np.array([p[0] for p in transform.TransformPoints(xy.tolist())])
+
+    def one(point):
+        try:
+            return transform.TransformPoint(*point)[0]
+        except RuntimeError:
+            return np.inf
+
+    def to_lon(xy):
+        # A point outside the projection's domain comes back as inf, or raises
+        # and loses the whole batch when GDAL exceptions are on.
+        try:
+            return np.array([p[0] for p in transform.TransformPoints(xy.tolist())])
+        except RuntimeError:
+            return np.array([one(p) for p in xy.tolist()])
+    return to_lon
 
 
 def _split_dateline(geom, source, to_lon):

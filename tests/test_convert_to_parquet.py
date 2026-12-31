@@ -2581,6 +2581,21 @@ class TestLongEdgesFollowTheSource:
         assert g.geom_type == "MultiPolygon" and g.is_valid
         assert max(p.bounds[2] - p.bounds[0] for p in g.geoms) < 15
 
+    @pytest.mark.parametrize("exceptions", [False, True])
+    def test_point_outside_the_projection_is_not_an_error(self, exceptions):
+        import numpy as np
+        from osgeo import osr
+        from hexbuild.vector.convert_to_parquet import _lon_transformer
+        before = osr.GetUseExceptions()
+        (osr.UseExceptions if exceptions else osr.DontUseExceptions)()
+        try:
+            lon = _lon_transformer("ESRI:54009", "EPSG:4326", 0)(
+                np.array([[0.0, 0.0], [1.7e7, 8.9e6], [1e6, 1e6]]))
+        finally:
+            (osr.UseExceptions if before else osr.DontUseExceptions)()
+        assert lon[0] == pytest.approx(0) and lon[2] == pytest.approx(10.04, abs=0.01)
+        assert not np.isfinite(lon[1])
+
     @pytest.mark.timeout(60)
     def test_wide_box_fills_its_own_cells(self, tmp_path):
         """The kept long edges must not look like a crossing to the hex step."""
