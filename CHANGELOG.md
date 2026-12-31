@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-31
+
 ### Changed
 - **GeoParquet output is always 2D** (#437). Layers that declare Z or M were already flattened, but a GeoParquet source, or a layer of generic geometry type, kept its Z, except on features split at 180° or closed round a pole, which lost it. One column then mixed 2D and 3D geometry. Every source is now flattened.
 
@@ -565,6 +567,7 @@ First release published to PyPI (`pip install cng-datasets`) via trusted publish
 - Resolution override behavior with helpful messages
 - Memory efficiency for large polygon processing
 
+[0.23.1]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.23.1
 [0.23.0]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.23.0
 [0.22.13]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.22.13
 [0.22.12]: https://github.com/boettiger-lab/datasets/releases/tag/v0.22.12
