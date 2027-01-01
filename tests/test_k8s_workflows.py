@@ -493,6 +493,12 @@ class TestWorkflowGeneration:
             for doc in docs:
                 assert doc["metadata"]["namespace"] == "custom-ns"
 
+            # `kubectl patch` reads the object before it writes (#446).
+            role = next(doc for doc in docs if doc["kind"] == "Role")
+            verbs = {res: r["verbs"] for r in role["rules"] for res in r["resources"]}
+            assert {"get", "patch"} <= set(verbs["configmaps"])
+            assert "patch" not in verbs["jobs"]
+
     @pytest.mark.timeout(5)
     def test_repartition_job_ephemeral_storage(self):
         """Repartition job must request ephemeral-storage to avoid eviction on large datasets."""
@@ -2725,6 +2731,48 @@ class TestHexFanOutSchedulingSafety:
                 and any(c["type"] == "DisruptionTarget" for c in r["onPodConditions"])
                 for r in rules
             )
+
+    @pytest.mark.timeout(60)
+    def test_failure_policies_state_the_api_default(self):
+        """Without `status`, a second `kubectl apply` of the same Job sends a
+        patch, which the orchestrator may not do, so it cannot restart (#446)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._raster_hex(tmpdir)
+            generate_dataset_workflow(
+                dataset_name="ds", source_url="https://example.com/v.parquet",
+                bucket="b", output_dir=tmpdir, pmtiles_chunks=4)
+            seen = set()
+            for path in Path(tmpdir).glob("*.yaml"):
+                for doc in yaml.safe_load_all(open(path)):
+                    policy = ((doc or {}).get("spec") or {}).get("podFailurePolicy")
+                    for rule in (policy or {}).get("rules", []):
+                        seen.add(path.name)
+                        for cond in rule["onPodConditions"]:
+                            assert cond["status"] == "True", path.name
+            assert {"ds-hex.yaml", "ds-pmtiles-parts.yaml", "ds-repartition-parts.yaml"} < seen
+            assert len(seen) > 3  # and the raster hex
+
+    @pytest.mark.timeout(60)
+    @pytest.mark.parametrize("pmtiles_chunks", [None, 4])
+    def test_duckdb_pods_know_their_cpu(self, pmtiles_chunks):
+        """DuckDB takes its threads from CNG_POD_CPU, else from the node (#445)."""
+        kwargs = {"pmtiles_chunks": pmtiles_chunks} if pmtiles_chunks else {}
+        # setup-bucket and checksums run no DuckDB; convert opens its own
+        # connections, which do not read the variable.
+        exempt = ("setup-bucket", "checksums", "convert")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            generate_dataset_workflow(
+                dataset_name="ds", source_url="https://example.com/v.parquet",
+                bucket="b", output_dir=tmpdir, **kwargs)
+            seen = 0
+            for path in Path(tmpdir).glob("ds-*.yaml"):
+                if path.stem[3:] in exempt:
+                    continue
+                c = yaml.safe_load(open(path))["spec"]["template"]["spec"]["containers"][0]
+                env = {e["name"]: e.get("value") for e in c["env"]}
+                assert env.get("CNG_POD_CPU") == c["resources"]["requests"]["cpu"], path.name
+                seen += 1
+            assert seen == (8 if pmtiles_chunks else 6)
 
     @pytest.mark.timeout(60)
     def test_merge_job_retries_rather_than_discarding_hours_of_hex(self):

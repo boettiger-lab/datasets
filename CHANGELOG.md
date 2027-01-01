@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **`repartition --no-cleanup` keeps the chunks** (#442). `--cleanup` was always on and could not be turned off, so repeating a repartition, with another memory limit say, meant running the hex step again. Removing them is still the default. A repartition that fails still leaves its chunks in place.
 
+### Fixed
+- **A restarted workflow orchestrator gets past the steps already run** (#446). It applies every step again, and a Job with a `podFailurePolicy` (hex, PMTiles parts, repartition parts) came out as changed, because the server fills in a default the manifest left out. The Role allows no patch on Jobs, so the restart stopped there with a Forbidden error that hid the step's own failure. The manifest now states the default. The Role also gets `get` on ConfigMaps, which `kubectl patch` needs to make the workflow Job the owner of its `-yamls` ConfigMap (#390). **Re-apply `workflow-rbac.yaml` in each namespace after upgrading.**
+- **The plan and PMTiles pods run one DuckDB thread per requested cpu** (#445). They did not set `CNG_POD_CPU`, so DuckDB started a thread for each core of the node.
+
 ## [0.24.0] - 2027-01-01
 
 ### Changed
