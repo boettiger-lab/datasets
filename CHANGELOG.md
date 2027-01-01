@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.1] - 2027-01-01
+
 ### Added
 - **`repartition --no-cleanup` keeps the chunks** (#442). `--cleanup` was always on and could not be turned off, so repeating a repartition, with another memory limit say, meant running the hex step again. Removing them is still the default. A repartition that fails still leaves its chunks in place.
 
@@ -581,6 +583,7 @@ First release published to PyPI (`pip install cng-datasets`) via trusted publish
 - Resolution override behavior with helpful messages
 - Memory efficiency for large polygon processing
 
+[0.24.1]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.24.1
 [0.24.0]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.24.0
 [0.23.1]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.23.1
 [0.23.0]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.23.0
