@@ -344,6 +344,22 @@ def main():
                                          "into its one file, so scratch tracks the range, not the "
                                          "partition (default: CNG_SORT_RANGE_ROWS, else 50M rows per 40GiB "
                                          "of --memory-limit, at most 50M).")
+    repartition_parser.add_argument("--plan", default=None, metavar="URL",
+                                    help="Plan file that divides the h0 partitions among pods (#442): "
+                                         "written when --pod-rows asks for it, read with --part and "
+                                         "--finish")
+    repartition_parser.add_argument("--pod-rows", type=int, default=None, metavar="N",
+                                    help="With more than N rows in all, write --plan and stop, so that "
+                                         "pods of about N rows each (at least one whole h0 partition) "
+                                         "write the partitions with --part. 0 does everything here "
+                                         "(default: CNG_REPARTITION_POD_ROWS, which the workflow "
+                                         "orchestrator sets, else 0)")
+    repartition_step = repartition_parser.add_mutually_exclusive_group()
+    repartition_step.add_argument("--part", type=int, default=None, metavar="I",
+                                  help="Write only the h0 partitions of part I of --plan")
+    repartition_step.add_argument("--finish", action="store_true",
+                                  help="Check that every partition in --plan is published, record the "
+                                       "hex pods' use and remove the chunks")
 
     # K8s job generation command
     armada_hex_parser = subparsers.add_parser(
@@ -445,6 +461,11 @@ def main():
     workflow_parser.add_argument("--hex-storage", type=str, default="10Gi", help="Ephemeral storage request/limit per hex job pod (default: 10Gi)")
     workflow_parser.add_argument("--repartition-storage", type=str, default="50Gi", help="Ephemeral storage request/limit for repartition job pod (default: 50Gi)")
     workflow_parser.add_argument("--repartition-memory", type=str, default="32Gi", help="Memory request/limit for repartition job pod (default: 32Gi)")
+    workflow_parser.add_argument("--repartition-pod-rows", type=int, default=100_000_000, metavar="N",
+                                 help="Divide repartition among pods of about N rows, each writing at least "
+                                      "one whole h0 partition, when the hex has more rows than that "
+                                      "(default 100,000,000). 0 always uses one pod, as "
+                                      "--backend armada does (#442)")
     workflow_parser.add_argument("--lat-column", default=None, metavar="NAME",
                                  help="Latitude column when the source is a CSV of points "
                                       "(auto-detected from e.g. Latitude/lat/y if not given)")
@@ -1096,7 +1117,33 @@ def _dispatch(args):
             return 1
 
     elif args.command == "repartition":
-        from .vector import repartition_by_h0
+        from .vector import finish_repartition, repartition_by_h0, repartition_part
+        if (args.finish or args.part is not None) and not args.plan:
+            parser.error("--part and --finish need the --plan they belong to")
+        if args.pod_rows and not args.plan:
+            parser.error("--pod-rows needs a --plan to write")
+        shape = json.loads(args.build_shape) if args.build_shape else None
+        if args.part is not None:
+            repartition_part(
+                chunks_dir=args.chunks_dir,
+                output_dir=args.output_dir,
+                plan_url=args.plan,
+                part=args.part,
+                source_parquet=args.source_parquet,
+                memory_limit=args.memory_limit,
+            )
+            return
+        if args.finish:
+            finish_repartition(
+                chunks_dir=args.chunks_dir,
+                output_dir=args.output_dir,
+                plan_url=args.plan,
+                cleanup=args.cleanup,
+                memory_limit=args.memory_limit,
+                usage_out=args.usage_out,
+                shape=shape,
+            )
+            return
         repartition_by_h0(
             chunks_dir=args.chunks_dir,
             output_dir=args.output_dir,
@@ -1105,7 +1152,9 @@ def _dispatch(args):
             memory_limit=args.memory_limit,
             sort_range_rows=args.sort_range_rows,
             usage_out=args.usage_out,
-            shape=json.loads(args.build_shape) if args.build_shape else None,
+            shape=shape,
+            plan_url=args.plan,
+            pod_rows=args.pod_rows,
         )
 
     elif args.command == "k8s":
@@ -1194,6 +1243,7 @@ def _dispatch(args):
             hex_storage=args.hex_storage,
             repartition_storage=args.repartition_storage,
             repartition_memory=args.repartition_memory,
+            repartition_pod_rows=args.repartition_pod_rows,
             pmtiles_chunks=args.pmtiles_chunks,
             pmtiles_split_zoom=args.pmtiles_split_zoom,
             pmtiles_max_zoom=args.pmtiles_max_zoom,

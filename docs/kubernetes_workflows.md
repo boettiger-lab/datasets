@@ -22,6 +22,7 @@ The steps all call the same Python functions documented in the [API reference](a
 | `<name>-pmtiles.yaml` | Build PMTiles vector tiles |
 | `<name>-hex.yaml` | H3 tiling as an indexed Job, one completion per chunk |
 | `<name>-repartition.yaml` | Consolidate the chunks into `hex/h0=<cell>/data_0.parquet` |
+| `<name>-repartition-parts.yaml`, `<name>-repartition-finish.yaml` | Used only for a large hex: write the h0 partitions in several pods, then check them and remove the chunks |
 | `<name>-checksums.yaml` | Write `<dataset>.checksums.json`: the size and sha2-256 checksum of every output, for its STAC assets |
 | `configmap.yaml` | The step manifests above, packaged for the orchestrator |
 | `workflow-rbac.yaml` | ServiceAccount, Role and RoleBinding, shared by every workflow in a namespace |
@@ -278,6 +279,13 @@ Raster workflows chunk by H3 cell instead: one h0 base cell per pod by default, 
 1. **Hex** (`<name>-hex.yaml`): each pod tiles its chunk at the target resolution and all parent resolutions, and writes `s3://bucket/<dataset>/chunks/chunk_<id>.parquet`.
 2. **Repartition** (`<name>-repartition.yaml`): reads all chunks, partitions them by h0 cell, writes `s3://bucket/<dataset>/hex/h0=<cell>/data_0.parquet` and deletes `chunks/`.
 
+One pod does the repartition unless the hex has more than `--repartition-pod-rows` rows (default 100,000,000). Past that, the orchestrator has the pod write a plan (`<dataset>/_repartition_plan.parquet`) instead, and runs two more Jobs (#442):
+
+- `<name>-repartition-parts` writes the partitions, each pod taking about that many rows. An h0 partition is never divided, so a larger one has a pod to itself, and small ones share. A pod that is preempted repeats only its own partitions.
+- `<name>-repartition-finish` checks that every planned partition is published with the planned number of rows, then records the hex pods' use and deletes `chunks/`.
+
+The files are the same either way. Each pod prints the rows and seconds per partition. Applied by hand or submitted to Armada, `<name>-repartition.yaml` always does the whole step in one pod. `--repartition-pod-rows 0` does the same for the orchestrator.
+
 Each hex pod also writes a usage marker to `chunks/_manifest/chunk-<id>.parquet`: its measured peak memory, cpu and runtime, with the plan's estimated cells for the chunk and the cells it wrote. Before deleting `chunks/`, repartition summarises the markers into `s3://bucket/<dataset>.usage.json`, with the build's shape, a suggested `--hex-memory` and `--hex-cpu`, and memory fitted against estimated cells (#382). Read it before sizing the next build of the same shape; nothing applies it automatically.
 
 ### Output structure
@@ -373,7 +381,8 @@ kubectl -n geo-workflows describe pod <pod-name>
 ```bash
 kubectl delete -f my-dataset/workflow.yaml -f my-dataset/configmap.yaml
 kubectl -n geo-workflows delete job my-dataset-setup-bucket my-dataset-convert my-dataset-plan \
-  my-dataset-pmtiles my-dataset-hex my-dataset-repartition --ignore-not-found
+  my-dataset-pmtiles my-dataset-hex my-dataset-repartition \
+  my-dataset-repartition-parts my-dataset-repartition-finish --ignore-not-found
 ```
 
 ## Armada Backend (Experimental)

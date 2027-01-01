@@ -8,6 +8,7 @@ multiple coordinated Kubernetes jobs.
 from dataclasses import dataclass, replace
 from typing import Optional, Dict, Any, List, Tuple, Union
 from pathlib import Path
+import copy
 import os
 import json
 import math
@@ -637,6 +638,16 @@ def select_chunk_resolution(h3_resolution: int, budget: str) -> int:
 DEFAULT_HEX_RETRIES = 2
 DEFAULT_MAX_FAILED_INDEXES = 1
 
+# Every h0 cell on the globe: the most pods a per-partition step can use.
+H0_CELL_COUNT = 122
+
+# Hex rows one repartition pod writes before the work is divided (#442). A
+# restarted pod begins again, so this bounds what a preemption or a hang costs.
+# Set from two rough rates on other recipes, about 4M and 70M rows a minute:
+# 100M rows is then 2 to 25 minutes. Revisit it with the per-partition times
+# the step now prints.
+DEFAULT_REPARTITION_POD_ROWS = 100_000_000
+
 
 def _indexed_retry_spec(retries: int, max_failed_indexes: int) -> Dict[str, Any]:
     """Job-spec fields giving an indexed fan-out a per-index retry budget.
@@ -1050,6 +1061,7 @@ def generate_dataset_workflow(
     hex_storage: str = "10Gi",
     repartition_storage: str = "50Gi",
     repartition_memory: str = "32Gi",
+    repartition_pod_rows: int = DEFAULT_REPARTITION_POD_ROWS,
     # Cluster/storage configuration — all default to None so explicit values
     # can be distinguished from "not set" when merging with a profile.
     profile: Optional[str] = None,
@@ -1137,6 +1149,11 @@ def generate_dataset_workflow(
             preempted Armada job is not rescheduled and the k8s Job-level retry
             settings do not survive conversion (issue #183). Ignored when
             backend is "k8s".
+        repartition_pod_rows: Divide repartition among pods of about this many
+            rows, each writing whole h0 partitions, when the hex has more rows
+            in all (#442). 0 always uses one pod, as the armada backend does:
+            the number of pods is known only once the hex is written, and
+            nothing there could submit them.
         generation_command: The command line that generated this workflow,
             recorded in configmap.yaml. The CLI passes its full argv so the
             build can be regenerated exactly (#373); without it, a command is
@@ -1333,6 +1350,11 @@ def generate_dataset_workflow(
     _generate_hex_job(manager, k8s_name, bucket, output_path, git_repo, chunk_size, completions, parallelism, h3_resolution, parent_resolutions, id_column, hex_memory, intermediate_chunk_size, s3_dataset=dataset_name, hex_storage=hex_storage, config=config, resolution_by_area=resolution_by_area, hex_retries=hex_retries, max_failed_indexes=max_failed_indexes, plan_url=plan_url, polyfill=polyfill, hex_cpu=hex_cpu)
 
     # Generate repartition job
+    if repartition_pod_rows < 0:
+        raise ValueError(f"repartition_pod_rows must not be negative, got {repartition_pod_rows}")
+    if backend == "armada":
+        # Submitted by hand, with no orchestrator to start the parts (#442).
+        repartition_pod_rows = 0
     # The hex pods' measured use outlives the chunks, with the shape it is
     # valid for, to calibrate sizing from the plan (#382).
     build_shape = dict(
@@ -1343,7 +1365,8 @@ def generate_dataset_workflow(
         chunk_size=None if planned else chunk_size,
         hex_cpu=str(hex_cpu), hex_memory=hex_memory,
     )
-    _generate_repartition_job(manager, k8s_name, bucket, output_path, git_repo, s3_dataset=dataset_name, repartition_storage=repartition_storage, repartition_memory=repartition_memory, config=config, build_shape=build_shape)
+    _generate_repartition_job(manager, k8s_name, bucket, output_path, git_repo, s3_dataset=dataset_name, repartition_storage=repartition_storage, repartition_memory=repartition_memory, config=config, build_shape=build_shape,
+                              pod_rows=repartition_pod_rows, max_parallelism=max_parallelism)
 
     # Sizes and checksums of the outputs, for their STAC assets (#340)
     # Coarse rollups of the hex, after repartition (#391)
@@ -1389,7 +1412,8 @@ def generate_dataset_workflow(
     # Generate Argo workflow with ConfigMap-based approach
     _generate_argo_workflow(k8s_name, namespace, output_path, output_dir,
                             planned=planned, max_parallelism=max_parallelism,
-                            pmtiles_chunked=pmtiles_chunks is not None)
+                            pmtiles_chunked=pmtiles_chunks is not None,
+                            repartition_pod_rows=repartition_pod_rows)
 
     if backend == "armada":
         # Vector chunk runtimes vary with the plan, so bundling is asked for,
@@ -1460,6 +1484,9 @@ def generate_dataset_workflow(
             print(f"  - {k8s_name}-pmtiles.yaml")
         print(f"  - {k8s_name}-hex.yaml" + (" (upper bound; the workflow sizes it to the plan)" if planned else ""))
         print(f"  - {k8s_name}-repartition.yaml")
+        if repartition_pod_rows:
+            print(f"  - {k8s_name}-repartition-parts.yaml, {k8s_name}-repartition-finish.yaml "
+                  f"(run only when the hex has more than {repartition_pod_rows:,} rows)")
         print("  - workflow-rbac.yaml (generic, reusable)")
         print("  - configmap.yaml (job configs)")
         print("  - workflow.yaml (orchestrator)")
@@ -3492,6 +3519,12 @@ def _hex_plan_url(bucket: str, s3_dataset: str) -> str:
     return f"s3://{bucket}/{s3_dataset}/_hex_plan.parquet"
 
 
+def _repartition_plan_url(bucket: str, s3_dataset: str) -> str:
+    """Where repartition divides the h0 partitions among pods (#442). Beside
+    the hex plan, for the same reason."""
+    return f"s3://{bucket}/{s3_dataset}/_repartition_plan.parquet"
+
+
 def _generate_plan_job(manager, dataset_name, bucket, output_path, plan_url,
                        h3_resolution, resolution_by_area, cells_per_chunk,
                        max_chunks, memory="8Gi", s3_dataset=None,
@@ -3656,8 +3689,17 @@ def _duckdb_memory_limit(memory_str: str, fraction: float = 0.85) -> str:
     return to_duckdb_memory_limit(memory_str, fraction)
 
 
-def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_repo, s3_dataset=None, repartition_storage: str = "50Gi", repartition_memory: str = "32Gi", config: ClusterConfig = None, build_shape: Optional[dict] = None):
-    """Generate repartition job."""
+def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_repo, s3_dataset=None, repartition_storage: str = "50Gi", repartition_memory: str = "32Gi", config: ClusterConfig = None, build_shape: Optional[dict] = None, pod_rows: int = 0, max_parallelism: int = 50):
+    """Generate the repartition job, and with *pod_rows* the two that carry on
+    from it when the orchestrator finds the hex too big for one pod (#442).
+
+    ``<name>-repartition`` does the whole step as written. The orchestrator
+    sets CNG_REPARTITION_POD_ROWS on it, which makes it plan instead when the
+    hex has more rows than that; ``-repartition-parts`` then writes the
+    partitions, one index per part of the plan, and ``-repartition-finish``
+    checks them and removes the chunks. The switch is not in the manifest, so
+    one applied by hand never stops at a plan that nothing would pick up.
+    """
     if config is None:
         config = ClusterConfig()
     s3_dataset_for_usage = s3_dataset or dataset_name
@@ -3666,6 +3708,11 @@ def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_re
     if build_shape:
         usage_flags += f" --build-shape {shlex.quote(json.dumps(build_shape, sort_keys=True))}"
     s3_dataset = s3_dataset or dataset_name
+    plan_flag = f" --plan {_repartition_plan_url(bucket, s3_dataset)}" if pod_rows else ""
+    command = (f"hexbuild repartition --chunks-dir s3://{bucket}/{s3_dataset}/chunks "
+               f"--output-dir s3://{bucket}/{s3_dataset}/hex "
+               f"--source-parquet s3://{bucket}/{s3_dataset}.parquet --cleanup ")
+    memory_flag = f"--memory-limit {_duckdb_memory_limit(repartition_memory)}"
     pod_spec = {
         "restartPolicy": "Never",
         "containers": [{
@@ -3684,8 +3731,9 @@ def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_re
                 {"name": "rclone-config", "mountPath": "/root/.config/rclone", "readOnly": True}
             ],
             "command": ["bash", "-c", f"""set -e
-hexbuild repartition --chunks-dir s3://{bucket}/{s3_dataset}/chunks --output-dir s3://{bucket}/{s3_dataset}/hex --source-parquet s3://{bucket}/{s3_dataset}.parquet --cleanup --memory-limit {_duckdb_memory_limit(repartition_memory)}{usage_flags}
+{command}{memory_flag}{plan_flag}{usage_flags}
 """],
+            "terminationMessagePolicy": "File",
             "resources": {
                 "requests": {"cpu": "4", "memory": repartition_memory, "ephemeral-storage": repartition_storage},
                 "limits": {"cpu": "4", "memory": repartition_memory, "ephemeral-storage": repartition_storage}
@@ -3712,6 +3760,42 @@ hexbuild repartition --chunks-dir s3://{bucket}/{s3_dataset}/chunks --output-dir
         }
     }
     manager.save_job_yaml(job_spec, str(output_path / f"{dataset_name}-repartition.yaml"))
+
+    parts_name, finish_name = f"{dataset_name}-repartition-parts", f"{dataset_name}-repartition-finish"
+    if not pod_rows:
+        # Files from an earlier generation must not linger: the Armada
+        # converter and the ConfigMap take whatever is there.
+        for name in (parts_name, finish_name):
+            (output_path / f"{name}.yaml").unlink(missing_ok=True)
+        return
+
+    task = pod_spec["containers"][0]
+    parts_spec = _indexed_hex_job_spec(
+        manager, dataset_name,
+        f"set -e\n{command}{memory_flag}{plan_flag} --part ${{JOB_COMPLETION_INDEX}}\n",
+        task["env"], task["resources"], H0_CELL_COUNT, max_parallelism,
+        hex_retries=3, max_failed_indexes=1, config=config,
+        volumes=pod_spec["volumes"], volume_mounts=task["volumeMounts"])
+    parts_spec["metadata"]["name"] = parts_name
+    parts_spec["spec"]["template"]["metadata"]["labels"]["k8s-app"] = parts_name
+    parts_spec["spec"]["template"]["spec"]["containers"][0]["name"] = "repartition-task"
+    manager.save_job_yaml(parts_spec, str(output_path / f"{parts_name}.yaml"))
+
+    # Reads footers and the hex pods' markers, so it needs little.
+    finish_memory, finish_cpu = "8Gi", "2"
+    finish_spec = copy.deepcopy(job_spec)
+    finish_spec["metadata"]["name"] = finish_name
+    finish_spec["spec"]["template"]["metadata"]["labels"]["k8s-app"] = finish_name
+    finish = finish_spec["spec"]["template"]["spec"]["containers"][0]
+    finish["command"] = ["bash", "-c", f"set -e\n{command}"
+                         f"--memory-limit {_duckdb_memory_limit(finish_memory)}"
+                         f"{plan_flag} --finish{usage_flags}\n"]
+    for env in finish["env"]:
+        if env["name"] == "CNG_POD_CPU":
+            env["value"] = finish_cpu
+    size = {"cpu": finish_cpu, "memory": finish_memory, "ephemeral-storage": "10Gi"}
+    finish["resources"] = {"requests": dict(size), "limits": dict(size)}
+    manager.save_job_yaml(finish_spec, str(output_path / f"{finish_name}.yaml"))
 
 
 def hex_dir_name(hex_resampling: str) -> str:
@@ -3939,7 +4023,7 @@ def _generate_configmap(dataset_name, namespace, output_path, gen_command):
     import yaml
 
     # Read all job YAML files
-    job_files = [f"{dataset_name}-setup-bucket.yaml", f"{dataset_name}-convert.yaml", f"{dataset_name}-plan.yaml", f"{dataset_name}-pmtiles.yaml", f"{dataset_name}-pmtiles-parts.yaml", f"{dataset_name}-pmtiles-overview.yaml", f"{dataset_name}-pmtiles-merge.yaml", f"{dataset_name}-hex.yaml", f"{dataset_name}-repartition.yaml", f"{dataset_name}-rollup.yaml", f"{dataset_name}-checksums.yaml"]
+    job_files = [f"{dataset_name}-setup-bucket.yaml", f"{dataset_name}-convert.yaml", f"{dataset_name}-plan.yaml", f"{dataset_name}-pmtiles.yaml", f"{dataset_name}-pmtiles-parts.yaml", f"{dataset_name}-pmtiles-overview.yaml", f"{dataset_name}-pmtiles-merge.yaml", f"{dataset_name}-hex.yaml", f"{dataset_name}-repartition.yaml", f"{dataset_name}-repartition-parts.yaml", f"{dataset_name}-repartition-finish.yaml", f"{dataset_name}-rollup.yaml", f"{dataset_name}-checksums.yaml"]
     data = {}
 
     for job_file in job_files:
@@ -4037,9 +4121,47 @@ wait_job {dataset_name}-rollup {namespace} {timeout}
 """
 
 
+def _repartition_steps(dataset_name, namespace, pod_rows: int, max_parallelism: int) -> str:
+    """The orchestrator's repartition step: one pod, or with *pod_rows* as many
+    as its plan asks for (#442)."""
+    name = f"{dataset_name}-repartition"
+    if not pod_rows:
+        return f"""kubectl apply -f /yamls/{name}.yaml -n {namespace}
+
+echo "Waiting for repartition to complete..."
+wait_job {name} {namespace} 3600
+"""
+    # The pod reports "parts=N" as its termination message, as the hex plan
+    # reports its chunks (#124). 0 means it did everything itself.
+    return f"""kubectl set env --local -f /yamls/{name}.yaml CNG_REPARTITION_POD_ROWS={pod_rows} -o yaml \\
+  | kubectl apply -n {namespace} -f -
+
+echo "Waiting for repartition to complete, or to plan its parts..."
+wait_job {name} {namespace} 3600
+MSG=$(kubectl get pods -n {namespace} -l job-name={name} \\
+  -o jsonpath='{{.items[*].status.containerStatuses[0].state.terminated.message}}')
+PARTS=$(echo "$MSG" | tr ' ' '\\n' | sed -n 's/^parts=\\([0-9][0-9]*\\)$/\\1/p' | tail -1)
+if [ -z "$PARTS" ]; then
+  echo "Repartition did not report whether it finished or planned parts (termination message: '$MSG'); refusing to guess."
+  exit 1
+fi
+if [ "$PARTS" -gt 0 ]; then
+PAR=$(( PARTS < {max_parallelism} ? PARTS : {max_parallelism} ))
+echo "Plan: $PARTS repartition parts; parallelism $PAR"
+kubectl patch --local -f /yamls/{name}-parts.yaml --type merge \\
+  -p "{{\\"spec\\":{{\\"completions\\":$PARTS,\\"parallelism\\":$PAR}}}}" -o yaml \\
+  | kubectl apply -n {namespace} -f -
+wait_job {name}-parts {namespace} 172800
+kubectl apply -f /yamls/{name}-finish.yaml -n {namespace}
+wait_job {name}-finish {namespace} 3600
+fi
+"""
+
+
 def _generate_argo_workflow(dataset_name, namespace, output_path, output_dir,
                             planned: bool = False, max_parallelism: int = 50,
-                            pmtiles_chunked: bool = False):
+                            pmtiles_chunked: bool = False,
+                            repartition_pod_rows: int = 0):
     """Generate K8s Job that orchestrates the workflow using a ConfigMap.
 
     Args:
@@ -4053,6 +4175,8 @@ def _generate_argo_workflow(dataset_name, namespace, output_path, output_dir,
         pmtiles_chunked: Run the chunked PMTiles parts and overview beside the
             hex step, then merge them once both finish (#83), instead of one
             PMTiles Job left running in the background.
+        repartition_pod_rows: Let repartition divide the h0 partitions among
+            pods when the hex has more rows than this (#442). 0 keeps one pod.
     """
     import yaml
 
@@ -4107,6 +4231,12 @@ wait_job {dataset_name}-pmtiles {namespace} 172800
 """
         pmtiles_jobs = f"{dataset_name}-pmtiles"
 
+    repartition_apply = _repartition_steps(dataset_name, namespace, repartition_pod_rows,
+                                           max_parallelism)
+    repartition_jobs = f"{dataset_name}-repartition" + (
+        f" {dataset_name}-repartition-parts {dataset_name}-repartition-finish"
+        if repartition_pod_rows else "")
+
     rollup_steps = _rollup_steps(dataset_name, namespace, output_path, 3600)
     rollup_job = f" {dataset_name}-rollup" if rollup_steps else ""
 
@@ -4160,11 +4290,7 @@ echo "Timeout set to 48 hours (172800s)..."
 wait_job {dataset_name}-hex {namespace} 172800
 
 echo "Step 3: Repartitioning by h0..."
-kubectl apply -f /yamls/{dataset_name}-repartition.yaml -n {namespace}
-
-echo "Waiting for repartition to complete..."
-wait_job {dataset_name}-repartition {namespace} 3600
-{rollup_steps}{pmtiles_finish}
+{repartition_apply}{rollup_steps}{pmtiles_finish}
 echo "Step 5: Sizes and checksums of the outputs..."
 kubectl apply -f /yamls/{dataset_name}-checksums.yaml -n {namespace}
 wait_job {dataset_name}-checksums {namespace} 14400
@@ -4172,7 +4298,7 @@ wait_job {dataset_name}-checksums {namespace} 14400
 echo "✓ Workflow complete!"
 echo ""
 echo "Clean up with:"
-echo "  kubectl delete jobs {dataset_name}-setup-bucket {dataset_name}-convert{' ' + dataset_name + '-plan' if planned else ''} {pmtiles_jobs} {dataset_name}-hex {dataset_name}-repartition{rollup_job} {dataset_name}-checksums {dataset_name}-workflow -n {namespace} --ignore-not-found"
+echo "  kubectl delete jobs {dataset_name}-setup-bucket {dataset_name}-convert{' ' + dataset_name + '-plan' if planned else ''} {pmtiles_jobs} {dataset_name}-hex {repartition_jobs}{rollup_job} {dataset_name}-checksums {dataset_name}-workflow -n {namespace} --ignore-not-found"
 echo "  (ConfigMap {configmap_name} goes with the workflow Job)"
 """],
                         "resources": {

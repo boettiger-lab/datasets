@@ -8,7 +8,7 @@ import os
 from unittest.mock import patch
 
 from hexbuild.vector.h3_tiling import geom_to_h3_cells, setup_duckdb_connection, H3VectorProcessor, identify_id_column, parse_resolution_by_area
-from hexbuild.vector.repartition import repartition_by_h0
+from hexbuild.vector.repartition import finish_repartition, repartition_by_h0, repartition_part
 from hexbuild.hex_checks import assert_h3_columns_unsigned
 from hexbuild.storage.s3 import configure_s3_credentials
 
@@ -2590,6 +2590,106 @@ class TestRepartitionSortRanges:
                                   sort_range_rows=50)
             # Feature 7 is odd, so it is in the second h0 cell.
             assert not os.path.exists(f"{tmpdir}/out/h0={self.H0S[1]}")
+
+    # --- divided among pods (#442) ---
+
+    def _in_parts(self, tmpdir, src, chunks, out, pod_rows, **kwargs):
+        plan, log = f"{tmpdir}/plan/_repartition_plan.parquet", f"{tmpdir}/termination"
+        Path(log).touch()
+        n = repartition_by_h0(chunks_dir=chunks, output_dir=f"{tmpdir}/{out}",
+                              source_parquet=src, cleanup=False, plan_url=plan,
+                              pod_rows=pod_rows, termination_log=log, **kwargs)
+        return n, plan, Path(log).read_text()
+
+    @pytest.mark.timeout(120)
+    @pytest.mark.parametrize("range_rows", [None, 50])
+    def test_parts_write_the_same_files_as_one_pod(self, range_rows, capsys):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src, chunks = self._fixture(tmpdir)
+            whole = self._run(tmpdir, src, chunks, "whole")
+            n, plan, reported = self._in_parts(tmpdir, src, chunks, "parts", 1,
+                                               sort_range_rows=range_rows)
+            assert n == 2 and reported == "parts=2\n"
+            assert not os.path.exists(f"{tmpdir}/parts"), "the plan step wrote hex"
+
+            common = dict(chunks_dir=chunks, output_dir=f"{tmpdir}/parts", plan_url=plan)
+            repartition_part(part=1, source_parquet=src, **common)
+            with pytest.raises(RuntimeError, match="1 of 2 planned h0 partitions are missing"):
+                finish_repartition(cleanup=False, **common)
+            # A part that is run again, and a surplus one, change nothing.
+            for part in (0, 1, 2):
+                repartition_part(part=part, source_parquet=src, **common)
+            assert "Part 2 is past the plan's 2 parts" in capsys.readouterr().out
+            finish_repartition(cleanup=False, **common)
+
+            con = duckdb.connect()
+            for h0 in self.H0S:
+                path = f"{tmpdir}/parts/h0={h0}/data_0.parquet"
+                assert con.execute(
+                    f"SELECT * FROM read_parquet('{path}')").fetchall() == whole[h0]["rows"]
+                kv = {k: v for k, v in con.execute(
+                    f"SELECT key::VARCHAR, value::VARCHAR FROM parquet_kv_metadata('{path}')"
+                ).fetchall() if k != "built_at"}
+                assert kv == whole[h0]["kv"]
+
+    @pytest.mark.timeout(60)
+    def test_string_ids_survive_the_plan(self):
+        """The id bounds go through the plan file, so they must keep their type."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            con = setup_duckdb_connection()
+            src, chunks = f"{tmpdir}/s.parquet", f"{tmpdir}/chunks"
+            os.makedirs(chunks)
+            con.execute(f"""COPY (SELECT 'o''id ' || i AS site, i AS v, ST_Point(i, i) AS geometry
+                            FROM range(20) t(i)) TO '{src}' (FORMAT PARQUET)""")
+            a, b = self.H0S
+            con.execute(f"""COPY (SELECT 'o''id ' || i AS site, (622236750694711295 + i)::UBIGINT AS h10,
+                                         (CASE WHEN i < 9 THEN {a} ELSE {b} END)::UBIGINT AS h0
+                                  FROM range(20) t(i)) TO '{chunks}/chunk_0.parquet' (FORMAT PARQUET)""")
+            n, plan, _ = self._in_parts(tmpdir, src, chunks, "parts", 5, sort_range_rows=3)
+            common = dict(chunks_dir=chunks, output_dir=f"{tmpdir}/parts", plan_url=plan)
+            for part in range(n):
+                repartition_part(part=part, source_parquet=src, **common)
+            finish_repartition(cleanup=False, **common)
+            assert con.execute(f"SELECT count(*), sum(v) FROM read_parquet("
+                               f"'{tmpdir}/parts/*/*.parquet')").fetchone() == (20, 190)
+
+    @pytest.mark.timeout(60)
+    def test_small_hex_or_no_switch_is_done_in_one_pod(self, monkeypatch):
+        """Without CNG_REPARTITION_POD_ROWS, a manifest applied by hand must
+        never stop at a plan."""
+        monkeypatch.delenv("CNG_REPARTITION_POD_ROWS", raising=False)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src, chunks = self._fixture(tmpdir)
+            for out, pod_rows in (("small", 10 ** 6), ("byhand", None)):
+                n, plan, reported = self._in_parts(tmpdir, src, chunks, out, pod_rows)
+                assert n == 0 and reported == "parts=0\n"
+                assert not os.path.exists(plan)
+                assert os.path.exists(f"{tmpdir}/{out}/h0={self.H0S[0]}/data_0.parquet")
+            monkeypatch.setenv("CNG_REPARTITION_POD_ROWS", "1")
+            assert self._in_parts(tmpdir, src, chunks, "env", None)[0] == 2
+
+    @pytest.mark.timeout(60)
+    def test_finish_refuses_a_partition_of_the_wrong_size(self):
+        """A file left by an earlier build must not pass for this one's."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src, chunks = self._fixture(tmpdir)
+            _, plan, _ = self._in_parts(tmpdir, src, chunks, "parts", 1)
+            common = dict(chunks_dir=chunks, output_dir=f"{tmpdir}/parts", plan_url=plan)
+            for part in (0, 1):
+                repartition_part(part=part, source_parquet=src, **common)
+            stale = f"{tmpdir}/parts/h0={self.H0S[0]}/data_0.parquet"
+            duckdb.sql(f"COPY (SELECT * FROM read_parquet('{stale}', hive_partitioning=false)"
+                       f" LIMIT 3) TO '{tmpdir}/short.parquet' (FORMAT PARQUET)")
+            os.replace(f"{tmpdir}/short.parquet", stale)
+            with pytest.raises(RuntimeError, match="has 3 rows, but the plan has"):
+                finish_repartition(cleanup=False, **common)
+
+    def test_pack_partitions(self):
+        from hexbuild.vector.repartition import pack_partitions
+        rows = {1: 250, 2: 60, 3: 50, 4: 40, 5: 10}
+        # 1 is over the budget and alone; the rest share, none past 100.
+        assert pack_partitions(rows, 100) == [[1], [2, 4], [3, 5]]
+        assert pack_partitions({7: 100}, 100) == [[7]]
 
     def test_default_range_scales_with_memory(self):
         from hexbuild.vector.repartition import default_sort_range_rows
