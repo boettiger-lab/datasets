@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **`repartition --no-cleanup` keeps the chunks** (#442). `--cleanup` was always on and could not be turned off, so repeating a repartition, with another memory limit say, meant running the hex step again. Removing them is still the default. A repartition that fails still leaves its chunks in place.
+
 ## [0.24.0] - 2027-01-01
 
 ### Changed

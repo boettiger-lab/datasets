@@ -329,7 +329,11 @@ def main():
     repartition_parser.add_argument("--chunks-dir", required=True, help="Input chunks directory URL")
     repartition_parser.add_argument("--output-dir", required=True, help="Output directory URL")
     repartition_parser.add_argument("--source-parquet", required=True, help="Source parquet with full attributes")
-    repartition_parser.add_argument("--cleanup", action="store_true", default=True, help="Remove chunks after repartitioning")
+    repartition_parser.add_argument("--cleanup", action=argparse.BooleanOptionalAction, default=True,
+                                    help="Remove the chunks once the partitions are written and checked. "
+                                         "--no-cleanup keeps them, so repartition can be run again without "
+                                         "the hex step. Remove them before hexing again into the same "
+                                         "directory: chunks left over from a longer plan would be read too")
     repartition_parser.add_argument("--memory-limit", type=str, default=None, help="DuckDB memory limit (e.g. '27GiB'). Overrides DUCKDB_MEMORY_LIMIT env var.")
     repartition_parser.add_argument("--usage-out", default=None, metavar="PATH",
                                     help="Write the hex pods' measured resource use, with memory "
