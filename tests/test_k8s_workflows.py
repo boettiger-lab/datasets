@@ -3019,6 +3019,10 @@ class TestRepartitionParts:
         assert p["resources"] == c["resources"]
         assert p["env"] == c["env"] and p["volumeMounts"] == c["volumeMounts"]
 
+        # Short, repeatable units run at opportunistic on NRP (#395).
+        assert parts["spec"]["template"]["spec"]["priorityClassName"] == "opportunistic"
+        assert "priorityClassName" not in first["spec"]["template"]["spec"]
+
         f = self._container(finish)
         assert plan in f["command"][-1] and "--finish" in f["command"][-1]
         assert "--usage-out s3://b/big/ds.usage.json" in f["command"][-1]
@@ -3034,6 +3038,13 @@ class TestRepartitionParts:
             assert not list(Path(tmpdir).glob("*repartition-*"))
             assert "--plan s3" not in self._container(self._job(tmpdir, "repartition"))["command"][-1]
         assert "CNG_REPARTITION_POD_ROWS" not in script and "repartition-parts" not in script
+
+    @pytest.mark.timeout(10)
+    def test_parts_keep_a_requested_priority(self, mocker):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._generate(tmpdir, mocker, priority_class="")
+            spec = self._job(tmpdir, "repartition-parts")["spec"]["template"]["spec"]
+        assert "priorityClassName" not in spec
 
     def test_cli_default_matches(self):
         import inspect

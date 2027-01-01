@@ -281,7 +281,7 @@ Raster workflows chunk by H3 cell instead: one h0 base cell per pod by default, 
 
 One pod does the repartition unless the hex has more than `--repartition-pod-rows` rows (default 100,000,000). Past that, the orchestrator has the pod write a plan (`<dataset>/_repartition_plan.parquet`) instead, and runs two more Jobs (#442):
 
-- `<name>-repartition-parts` writes the partitions, each pod taking about that many rows. An h0 partition is never divided, so a larger one has a pod to itself, and small ones share. A pod that is preempted repeats only its own partitions.
+- `<name>-repartition-parts` writes the partitions, each pod taking about that many rows. An h0 partition is never divided, so a larger one has a pod to itself, and small ones share. A pod that is preempted repeats only its own partitions. On NRP these pods run at `opportunistic`; pass `--priority-class ''` for default priority.
 - `<name>-repartition-finish` checks that every planned partition is published with the planned number of rows, then records the hex pods' use and deletes `chunks/`.
 
 The files are the same either way. Each pod prints the rows and seconds per partition. Applied by hand or submitted to Armada, `<name>-repartition.yaml` always does the whole step in one pod. `--repartition-pod-rows 0` does the same for the orchestrator.

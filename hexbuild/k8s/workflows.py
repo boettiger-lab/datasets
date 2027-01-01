@@ -1366,7 +1366,8 @@ def generate_dataset_workflow(
         hex_cpu=str(hex_cpu), hex_memory=hex_memory,
     )
     _generate_repartition_job(manager, k8s_name, bucket, output_path, git_repo, s3_dataset=dataset_name, repartition_storage=repartition_storage, repartition_memory=repartition_memory, config=config, build_shape=build_shape,
-                              pod_rows=repartition_pod_rows, max_parallelism=max_parallelism)
+                              pod_rows=repartition_pod_rows, max_parallelism=max_parallelism,
+                              parts_config=short_unit_config(config, priority_class, chunk_resolution=1))
 
     # Sizes and checksums of the outputs, for their STAC assets (#340)
     # Coarse rollups of the hex, after repartition (#391)
@@ -3689,7 +3690,7 @@ def _duckdb_memory_limit(memory_str: str, fraction: float = 0.85) -> str:
     return to_duckdb_memory_limit(memory_str, fraction)
 
 
-def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_repo, s3_dataset=None, repartition_storage: str = "50Gi", repartition_memory: str = "32Gi", config: ClusterConfig = None, build_shape: Optional[dict] = None, pod_rows: int = 0, max_parallelism: int = 50):
+def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_repo, s3_dataset=None, repartition_storage: str = "50Gi", repartition_memory: str = "32Gi", config: ClusterConfig = None, build_shape: Optional[dict] = None, pod_rows: int = 0, max_parallelism: int = 50, parts_config: ClusterConfig = None):
     """Generate the repartition job, and with *pod_rows* the two that carry on
     from it when the orchestrator finds the hex too big for one pod (#442).
 
@@ -3699,6 +3700,7 @@ def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_re
     partitions, one index per part of the plan, and ``-repartition-finish``
     checks them and removes the chunks. The switch is not in the manifest, so
     one applied by hand never stops at a plan that nothing would pick up.
+    *parts_config* is the config for the parts' pods, *config* by default.
     """
     if config is None:
         config = ClusterConfig()
@@ -3769,20 +3771,24 @@ def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_re
             (output_path / f"{name}.yaml").unlink(missing_ok=True)
         return
 
+    # Each part is redone on its own, so losing one to preemption costs little,
+    # and NRP's usage policy holds a default-priority fan-out to memory requests
+    # close to what is used, which varies with the partition (#395).
     task = pod_spec["containers"][0]
     parts_spec = _indexed_hex_job_spec(
         manager, dataset_name,
         f"set -e\n{command}{memory_flag}{plan_flag} --part ${{JOB_COMPLETION_INDEX}}\n",
         task["env"], task["resources"], H0_CELL_COUNT, max_parallelism,
-        hex_retries=3, max_failed_indexes=1, config=config,
+        hex_retries=3, max_failed_indexes=1, config=parts_config or config,
         volumes=pod_spec["volumes"], volume_mounts=task["volumeMounts"])
     parts_spec["metadata"]["name"] = parts_name
     parts_spec["spec"]["template"]["metadata"]["labels"]["k8s-app"] = parts_name
     parts_spec["spec"]["template"]["spec"]["containers"][0]["name"] = "repartition-task"
     manager.save_job_yaml(parts_spec, str(output_path / f"{parts_name}.yaml"))
 
-    # Reads footers and the hex pods' markers, so it needs little.
-    finish_memory, finish_cpu = "8Gi", "2"
+    # Reads footers and the hex pods' markers, so it needs little. NRP does not
+    # check a pod of 1 cpu and 2Gi against its use.
+    finish_memory, finish_cpu = "2Gi", "1"
     finish_spec = copy.deepcopy(job_spec)
     finish_spec["metadata"]["name"] = finish_name
     finish_spec["spec"]["template"]["metadata"]["labels"]["k8s-app"] = finish_name
