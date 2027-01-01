@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2027-01-01
+
 ### Changed
 - **A large hex is repartitioned by several pods** (#442). One pod wrote every h0 partition in turn, and a restart began again from the first, so one stuck or preempted pod cost the whole step. When the hex has more than `--repartition-pod-rows` rows (default 100,000,000), the orchestrator now runs pods of about that many rows, each writing whole h0 partitions, and a last step that checks every partition is published before it removes the chunks. Smaller builds still use one pod, as do manifests applied by hand and the Armada backend, and the files are the same either way. One partition is still written by one pod, however large. On NRP the pods run at `opportunistic`, as other short fan-outs do (#395), unless `--priority-class` is given. Regenerated workflows need an image from this release or later.
 - **Repartition prints the rows and seconds of each h0 partition** (#442).
@@ -571,6 +573,7 @@ First release published to PyPI (`pip install cng-datasets`) via trusted publish
 - Resolution override behavior with helpful messages
 - Memory efficiency for large polygon processing
 
+[0.24.0]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.24.0
 [0.23.1]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.23.1
 [0.23.0]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.23.0
 [0.22.13]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.22.13
