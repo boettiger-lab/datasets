@@ -3179,7 +3179,7 @@ class TestConfigMapOwnedByOrchestrator:
         # The ConfigMap goes with the Job, so only the helper's warning names a delete
         assert script.count("kubectl delete configmap") == 1
         role = next(d for d in rbac if d["kind"] == "Role")
-        assert {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["patch"]} in role["rules"]
+        assert {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["get", "patch"]} in role["rules"]
 
     @staticmethod
     def _run_helper(tmp_path, patch_exit):
