@@ -2714,6 +2714,22 @@ class TestRepartitionSortRanges:
                 assert duckdb.sql(f"SELECT * FROM read_parquet('{tmpdir}/out/h0={h0}/data_0.parquet')"
                                   ).fetchall() == whole[h0]["rows"]
 
+    def test_cli_can_keep_the_chunks(self, monkeypatch):
+        """--cleanup was always on; --no-cleanup reaches both steps that purge."""
+        import hexbuild.vector
+        from hexbuild import cli
+        seen = []
+        for step in ("repartition_by_h0", "finish_repartition"):
+            monkeypatch.setattr(hexbuild.vector, step,
+                                lambda **kw: seen.append(kw["cleanup"]))
+        base = ["hexbuild", "repartition", "--chunks-dir", "c", "--output-dir", "o",
+                "--source-parquet", "s"]
+        for step in ([], ["--plan", "p", "--finish"]):
+            for flag in ([], ["--cleanup"], ["--no-cleanup"]):
+                monkeypatch.setattr("sys.argv", base + step + flag)
+                cli.main()
+        assert seen == [True, True, False] * 2
+
     def test_pack_partitions(self):
         from hexbuild.vector.repartition import pack_partitions
         rows = {1: 250, 2: 60, 3: 50, 4: 40, 5: 10}
