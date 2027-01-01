@@ -674,6 +674,20 @@ def _indexed_retry_spec(retries: int, max_failed_indexes: int) -> Dict[str, Any]
     }
 
 
+def _ignore_disruptions() -> Dict[str, Any]:
+    """A podFailurePolicy that does not count a preempted or drained pod.
+
+    `status` is the API's default, written out on purpose. The server stores
+    it, and `kubectl apply` compares lists whole, so without it applying the
+    same Job again sends a patch. The orchestrator may not patch Jobs, and a
+    restarted one applies every step again (#446).
+    """
+    return {"rules": [{
+        "action": "Ignore",
+        "onPodConditions": [{"type": "DisruptionTarget", "status": "True"}],
+    }]}
+
+
 def _validate_hex_chunk_size(hex_chunk_size) -> int:
     """Cells per exact_extract call, as a positive int."""
     hex_chunk_size = int(hex_chunk_size)
@@ -2701,12 +2715,7 @@ def _indexed_hex_job_spec(manager, dataset_name, command_str, env, resources,
             "parallelism": min(max_parallelism, completions),
             "completionMode": "Indexed",
             **_indexed_retry_spec(hex_retries, max_failed_indexes),
-            "podFailurePolicy": {
-                "rules": [{
-                    "action": "Ignore",
-                    "onPodConditions": [{"type": "DisruptionTarget"}]
-                }]
-            },
+            "podFailurePolicy": _ignore_disruptions(),
             "ttlSecondsAfterFinished": 10800,
             "template": {
                 "metadata": {"labels": {"k8s-app": f"{dataset_name}-hex"}},
@@ -3266,7 +3275,9 @@ def _generate_pmtiles_job(manager, dataset_name, source_url, bucket, output_path
             "env": _s3_env_vars(config) + [
                 {"name": "TMPDIR", "value": "/tmp"},
                 {"name": "BUCKET", "value": bucket},
-                {"name": "DATASET", "value": s3_basename}
+                {"name": "DATASET", "value": s3_basename},
+                # DuckDB's thread count; without it, one per core of the node (#445).
+                {"name": "CNG_POD_CPU", "value": "4"},
             ],
             "volumeMounts": [
                 {"name": "rclone-config", "mountPath": "/root/.config/rclone", "readOnly": True}
@@ -3397,6 +3408,8 @@ def _generate_pmtiles_chunked_jobs(manager, dataset_name, bucket, output_path, c
                     {"name": "BUCKET", "value": bucket},
                     {"name": "DATASET", "value": s3_basename},
                     {"name": "DUCKDB_MEMORY_LIMIT", "value": _duckdb_memory_limit(memory)},
+                    # DuckDB's thread count; without it, one per core of the node (#445).
+                    {"name": "CNG_POD_CPU", "value": "4"},
                 ],
                 "volumeMounts": [
                     {"name": "rclone-config", "mountPath": "/root/.config/rclone", "readOnly": True}
@@ -3451,9 +3464,7 @@ rclone copyto /tmp/$PART.pmtiles {parts_dir}/$PART.pmtiles
     parts = job("pmtiles-parts", pod_spec("pmtiles-part", parts_script),
                 completions=chunks, parallelism=parallelism, completionMode="Indexed",
                 **_indexed_retry_spec(retries, 1),
-                podFailurePolicy={"rules": [{
-                    "action": "Ignore",
-                    "onPodConditions": [{"type": "DisruptionTarget"}]}]})
+                podFailurePolicy=_ignore_disruptions())
     manager.save_job_yaml(parts, str(output_path / f"{dataset_name}-pmtiles-parts.yaml"))
 
     tolerance = overview_tolerance(split_zoom)
@@ -3554,7 +3565,11 @@ def _generate_plan_job(manager, dataset_name, bucket, output_path, plan_url,
             "name": "plan-task",
             "image": "ghcr.io/schmidtdse/hexbuild:latest",
             "imagePullPolicy": "Always",
-            "env": _s3_env_vars(config) + [{"name": "BUCKET", "value": bucket}],
+            "env": _s3_env_vars(config) + [
+                {"name": "BUCKET", "value": bucket},
+                # DuckDB's thread count; without it, one per core of the node (#445).
+                {"name": "CNG_POD_CPU", "value": "2"},
+            ],
             "command": ["bash", "-c", plan_cmd],
             "terminationMessagePolicy": "File",
             "resources": {
@@ -3663,12 +3678,7 @@ def _generate_hex_job(manager, dataset_name, bucket, output_path, git_repo, chun
             "parallelism": parallelism,
             "completionMode": "Indexed",
             **_indexed_retry_spec(hex_retries, max_failed_indexes),
-            "podFailurePolicy": {
-                "rules": [{
-                    "action": "Ignore",
-                    "onPodConditions": [{"type": "DisruptionTarget"}]
-                }]
-            },
+            "podFailurePolicy": _ignore_disruptions(),
             "ttlSecondsAfterFinished": 10800,
             "template": {
                 "metadata": {"labels": {"k8s-app": f"{dataset_name}-hex"}},
@@ -4004,7 +4014,8 @@ def _generate_workflow_rbac(namespace, output_path):
                     {"apiGroups": [""], "resources": ["pods", "pods/log"], "verbs": ["get", "list"]},
                     # The orchestrator makes its Job the owner of its -yamls
                     # ConfigMap, so the two are deleted together (#390).
-                    {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["patch"]},
+                    # `kubectl patch` reads the object first (#446).
+                    {"apiGroups": [""], "resources": ["configmaps"], "verbs": ["get", "patch"]},
                 ]
             },
             {
