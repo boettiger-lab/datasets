@@ -2753,6 +2753,41 @@ class TestHexFanOutSchedulingSafety:
             assert len(seen) > 3  # and the raster hex
 
     @pytest.mark.timeout(60)
+    @pytest.mark.parametrize("build", ["vector", "vector-chunked", "raster", "raster-years", "sync"])
+    def test_every_step_ignores_preemption(self, build, monkeypatch):
+        """A single-pod step failed after one or two preemptions (#449)."""
+        import hexbuild.raster.cog as cog
+        monkeypatch.setattr(cog, "is_cog", lambda *a, **k: False)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            if build.startswith("vector"):
+                generate_dataset_workflow(
+                    dataset_name="ds", source_url="https://example.com/v.parquet",
+                    bucket="b", output_dir=tmpdir,
+                    pmtiles_chunks=4 if build == "vector-chunked" else None)
+            elif build == "sync":
+                from hexbuild.k8s.workflows import generate_sync_job
+                generate_sync_job("ds", "nrp:a/b", "aws:c/d", output_file=f"{tmpdir}/ds.yaml")
+            else:
+                years = {"years": [2001, 2002]} if build == "raster-years" else {}
+                generate_raster_workflow(
+                    dataset_name="ds",
+                    source_urls="https://example.com/{year}.tif" if years else "https://example.com/x.tif",
+                    bucket="b", output_dir=tmpdir, chunk_resolution=1, **years)
+            seen = set()
+            for path in Path(tmpdir).glob("*.yaml"):
+                for doc in yaml.safe_load_all(open(path)):
+                    if (doc or {}).get("kind") != "Job" or path.name == "workflow.yaml":
+                        continue
+                    seen.add(path.name)
+                    # A podFailurePolicy is only valid with Never.
+                    assert doc["spec"]["template"]["spec"]["restartPolicy"] == "Never", path.name
+                    rule, = doc["spec"]["podFailurePolicy"]["rules"]
+                    assert rule == {"action": "Ignore", "onPodConditions": [
+                        {"type": "DisruptionTarget", "status": "True"}]}, path.name
+            assert len(seen) >= {"vector": 9, "vector-chunked": 11, "raster": 5,
+                                 "raster-years": 5, "sync": 1}[build], seen
+
+    @pytest.mark.timeout(60)
     @pytest.mark.parametrize("pmtiles_chunks", [None, 4])
     def test_duckdb_pods_know_their_cpu(self, pmtiles_chunks):
         """DuckDB takes its threads from CNG_POD_CPU, else from the node (#445)."""

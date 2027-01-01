@@ -677,6 +677,9 @@ def _indexed_retry_spec(retries: int, max_failed_indexes: int) -> Dict[str, Any]
 def _ignore_disruptions() -> Dict[str, Any]:
     """A podFailurePolicy that does not count a preempted or drained pod.
 
+    Every generated step Job carries it. The single-pod steps did not, so one or
+    two preemptions failed a Job that had no error of its own (#449).
+
     `status` is the API's default, written out on purpose. The server stores
     it, and `kubectl apply` compares lists whole, so without it applying the
     same Job again sends a patch. The orchestrator may not patch Jobs, and a
@@ -2189,6 +2192,7 @@ echo "✓ Preprocess COG complete: {output_cog_url}"
         "metadata": _job_metadata(manager, f"{dataset_name}-preprocess-cog"),
         "spec": {
             **run_spec,
+            "podFailurePolicy": _ignore_disruptions(),
             "ttlSecondsAfterFinished": 86400,
             "template": {
                 "metadata": {"labels": {"k8s-app": f"{dataset_name}-preprocess-cog"}},
@@ -2606,6 +2610,7 @@ hexbuild merge-chunks \\
             # the right shape — but not zero: it runs after hours of hex work
             # and a transient S3 failure should not throw that away (#201).
             "backoffLimit": 2,
+            "podFailurePolicy": _ignore_disruptions(),
             "ttlSecondsAfterFinished": 10800,
             "template": {
                 "metadata": {"labels": {"k8s-app": f"{dataset_name}-merge"}},
@@ -3045,6 +3050,7 @@ echo "Bucket setup complete!"
             "completions": 1,
             "parallelism": 1,
             "backoffLimit": 2,
+            "podFailurePolicy": _ignore_disruptions(),
             "ttlSecondsAfterFinished": 10800,
             "template": {
                 "metadata": {"labels": {"k8s-app": f"{dataset_name}-setup-bucket"}},
@@ -3138,6 +3144,7 @@ hexbuild-convert-to-parquet \\
             "completions": 1,
             "parallelism": 1,
             "backoffLimit": 1,
+            "podFailurePolicy": _ignore_disruptions(),
             "ttlSecondsAfterFinished": 10800,
             "template": {
                 "metadata": {"labels": {"k8s-app": f"{dataset_name}-convert"}},
@@ -3316,6 +3323,7 @@ rm /tmp/$DATASET.geojsonl /tmp/$DATASET.pmtiles
             "completions": 1,
             "parallelism": 1,
             "backoffLimit": 1,
+            "podFailurePolicy": _ignore_disruptions(),
             "ttlSecondsAfterFinished": 10800,
             "template": {
                 "metadata": {"labels": {"k8s-app": f"{dataset_name}-pmtiles"}},
@@ -3479,7 +3487,8 @@ rclone copyto /tmp/overview.pmtiles {parts_dir}/overview.pmtiles
     overview_file = output_path / f"{dataset_name}-pmtiles-overview.yaml"
     if overview_wanted:
         overview = job("pmtiles-overview", pod_spec("pmtiles-overview", overview_script),
-                       completions=1, parallelism=1, backoffLimit=retries)
+                       completions=1, parallelism=1, backoffLimit=retries,
+                       podFailurePolicy=_ignore_disruptions())
         manager.save_job_yaml(overview, str(overview_file))
     else:
         # No zoom below the parts. The orchestrator runs an overview only when
@@ -3516,7 +3525,8 @@ rclone copy /tmp/$DATASET.pmtiles {config.rclone_remote}:{bucket}/{s3_parent_dir
 rclone purge {parts_dir}
 """
     merge = job("pmtiles-merge", pod_spec("pmtiles-merge", merge_script),
-                completions=1, parallelism=1, backoffLimit=retries)
+                completions=1, parallelism=1, backoffLimit=retries,
+                podFailurePolicy=_ignore_disruptions())
     manager.save_job_yaml(merge, str(output_path / f"{dataset_name}-pmtiles-merge.yaml"))
     overview_note = (f"overview at z{low_zoom}-z{split_zoom - 1}" if overview_wanted
                      else "no overview (min zoom = split zoom)")
@@ -3587,6 +3597,7 @@ def _generate_plan_job(manager, dataset_name, bucket, output_path, plan_url,
             "completions": 1,
             "parallelism": 1,
             "backoffLimit": 1,
+            "podFailurePolicy": _ignore_disruptions(),
             "ttlSecondsAfterFinished": 10800,
             "template": {
                 "metadata": {"labels": {"k8s-app": f"{dataset_name}-plan"}},
@@ -3764,6 +3775,7 @@ def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_re
             "completions": 1,
             "parallelism": 1,
             "backoffLimit": 1,
+            "podFailurePolicy": _ignore_disruptions(),
             "ttlSecondsAfterFinished": 10800,
             "template": {
                 "metadata": {"labels": {"k8s-app": f"{dataset_name}-repartition"}},
@@ -3874,6 +3886,7 @@ hexbuild checksums {target_args} --output {shlex.quote(checksums_url(bucket, s3_
             "completions": 1,
             "parallelism": 1,
             "backoffLimit": 2,
+            "podFailurePolicy": _ignore_disruptions(),
             "ttlSecondsAfterFinished": 10800,
             "template": {
                 "metadata": {"labels": {"k8s-app": f"{dataset_name}-checksums"}},
@@ -3979,6 +3992,7 @@ hexbuild cog-render {cog_args} --output {shlex.quote(render_url(bucket, s3_datas
             "completions": 1,
             "parallelism": 1,
             "backoffLimit": 2,
+            "podFailurePolicy": _ignore_disruptions(),
             "ttlSecondsAfterFinished": 10800,
             "template": {
                 "metadata": {"labels": {"k8s-app": f"{dataset_name}-render"}},
@@ -4390,6 +4404,7 @@ def generate_sync_job(
             "completions": 1,
             "parallelism": 1,
             "backoffLimit": 2,
+            "podFailurePolicy": _ignore_disruptions(),
             "ttlSecondsAfterFinished": 10800,  # Clean up after 3 hours
             "template": {
                 "metadata": {"labels": {"k8s-app": job_name}},
