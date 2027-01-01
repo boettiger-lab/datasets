@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import time
+import uuid
 from typing import Dict, List, Optional
 
 import duckdb
@@ -284,8 +285,12 @@ def _plan_ranges(con, chunks_dir: str, chunk_id_col: str, range_rows: int) -> No
 
 
 def _write_partitions(con, chunks_dir: str, output_dir: str, chunks: _Chunks,
-                      partitions: Dict[int, list], range_rows: int) -> None:
-    """Sort, check and publish each h0 partition in *partitions*, one at a time."""
+                      partitions: Dict[int, list], range_rows: int,
+                      plan_id: Optional[str] = None) -> None:
+    """Sort, check and publish each h0 partition in *partitions*, one at a time.
+
+    With *plan_id*, each file records the plan it was written for, which is how
+    a restarted part knows it is done (see `_published`)."""
     chunk_id_col, finest_h, join_sql = chunks.id_col, chunks.finest_h, chunks.join_sql
     # Create local temporary directory
     local_dir = '/tmp/hex'
@@ -317,6 +322,7 @@ def _write_partitions(con, chunks_dir: str, output_dir: str, chunks: _Chunks,
 
     for h0, ranges in partitions.items():
         started = time.monotonic()
+        stamp = kv_metadata_sql({PLAN_KEY: plan_id} if plan_id else None)
         local_partition = os.path.join(local_dir, f'h0={h0}')
         os.makedirs(local_partition, exist_ok=True)
         local_file = os.path.join(local_partition, 'data_0.parquet')
@@ -326,7 +332,7 @@ def _write_partitions(con, chunks_dir: str, output_dir: str, chunks: _Chunks,
             (lo, hi, _), = ranges
             con.execute(
                 f"COPY ({ordered(h0, lo, hi)}) TO '{local_file}'"
-                f" (FORMAT PARQUET, COMPRESSION ZSTD{kv_metadata_sql()})"
+                f" (FORMAT PARQUET, COMPRESSION ZSTD{stamp})"
             )
         else:
             print(f'  h0={h0}: {expected:,} rows, sorted in {len(ranges)} id ranges')
@@ -348,7 +354,7 @@ def _write_partitions(con, chunks_dir: str, output_dir: str, chunks: _Chunks,
                 con.execute(
                     f"COPY (SELECT * FROM read_parquet([{file_list}], hive_partitioning=false))"
                     f" TO '{local_file}'"
-                    f" (FORMAT PARQUET, COMPRESSION ZSTD{kv_metadata_sql()})"
+                    f" (FORMAT PARQUET, COMPRESSION ZSTD{stamp})"
                 )
             finally:
                 con.execute('SET preserve_insertion_order=false')
@@ -394,6 +400,41 @@ def _partitions(con, relation: str, where: str = "true") -> Dict[int, list]:
     return partitions
 
 
+# The key that ties a published partition to the plan it was written for.
+PLAN_KEY = "repartition_plan"
+
+
+def _plan_id(con, url: str) -> Optional[str]:
+    """The plan id in a parquet file's metadata: a plan's own, or the one a
+    partition was written for. None for a file from before plans had one."""
+    row = con.execute(f"SELECT value::VARCHAR FROM parquet_kv_metadata('{url}')"
+                      f" WHERE key::VARCHAR = '{PLAN_KEY}'").fetchone()
+    return row[0] if row else None
+
+
+def _published_files(con, output_dir: str) -> Dict[int, str]:
+    """{h0: path} of the partitions in *output_dir*, whoever wrote them."""
+    hex_glob = f"{output_dir.rstrip('/')}/h0=*/data_0.parquet"
+    return {int(re.search(r"h0=(\d+)/data_0\.parquet$", path).group(1)): path
+            for (path,) in con.execute(f"SELECT file FROM glob('{hex_glob}')").fetchall()}
+
+
+def _published(con, output_dir: str, partitions: Dict[int, list],
+               plan_id: Optional[str]) -> List[int]:
+    """The h0s of *partitions* already written for this plan, all rows present.
+
+    The plan id is what makes this safe: a file left by an earlier build can
+    have the same number of rows and different data.
+    """
+    if not plan_id:
+        return []
+    files = _published_files(con, output_dir)
+    return [h0 for h0, ranges in partitions.items()
+            if h0 in files and _plan_id(con, files[h0]) == plan_id
+            and con.execute(f"SELECT count(*) FROM read_parquet('{files[h0]}')").fetchone()[0]
+            == sum(n for _, _, n in ranges)]
+
+
 def pack_partitions(rows: Dict[int, int], pod_rows: int) -> List[List[int]]:
     """Group h0 partitions into pods of at most *pod_rows* rows (#442).
 
@@ -423,7 +464,8 @@ def _write_plan(con, pods: List[List[int]], plan_url: str) -> None:
     con.executemany("INSERT INTO _pods VALUES (?, ?)",
                     [(h0, i) for i, pod in enumerate(pods) for h0 in pod])
     con.execute(f"COPY (SELECT p.part, r.* FROM _ranges r JOIN _pods p ON r.h0 = p.h0"
-                f" ORDER BY part, h0, rid) TO '{plan_url}' (FORMAT PARQUET)")
+                f" ORDER BY part, h0, rid) TO '{plan_url}'"
+                f" (FORMAT PARQUET, KV_METADATA {{{PLAN_KEY}: '{uuid.uuid4().hex}'}})")
 
 
 def _report_parts(parts: int, termination_log: Optional[str]) -> None:
@@ -535,7 +577,8 @@ def repartition_part(
 
     A part past the end of the plan is a surplus pod and does nothing. The
     chunks are left in place, so a part can be run again at any time before
-    `finish_repartition`.
+    `finish_repartition`. Partitions it already published for this plan are
+    skipped, so a preempted pod repeats at most the one it was writing.
     """
     con, _ = _connect(memory_limit)
     plan = f"read_parquet('{plan_url}')"
@@ -544,10 +587,18 @@ def repartition_part(
         parts = con.execute(f"SELECT max(part) + 1 FROM {plan}").fetchone()[0]
         print(f"Part {part} is past the plan's {parts} parts: nothing to do.")
         return
+    plan_id = _plan_id(con, plan_url)
+    done = _published(con, output_dir, partitions, plan_id)
+    if done:
+        print(f"Part {part}: {len(done)} of {len(partitions)} h0 partitions were published "
+              f"by an earlier attempt, skipping them: {done}")
+        partitions = {h0: ranges for h0, ranges in partitions.items() if h0 not in done}
+        if not partitions:
+            return
     chunks = _describe_chunks(con, chunks_dir, source_parquet)
     largest = max(n for ranges in partitions.values() for _, _, n in ranges)
     print(f"Part {part}:")
-    _write_partitions(con, chunks_dir, output_dir, chunks, partitions, largest)
+    _write_partitions(con, chunks_dir, output_dir, chunks, partitions, largest, plan_id)
 
 
 def finish_repartition(
@@ -568,10 +619,7 @@ def finish_repartition(
     con, _ = _connect(memory_limit)
     expected = dict(con.execute(
         f"SELECT h0::UBIGINT, sum(n)::BIGINT FROM read_parquet('{plan_url}') GROUP BY h0").fetchall())
-    hex_glob = f"{output_dir.rstrip('/')}/h0=*/data_0.parquet"
-    published = {}
-    for (path,) in con.execute(f"SELECT file FROM glob('{hex_glob}')").fetchall():
-        published[int(re.search(r"h0=(\d+)/data_0\.parquet$", path).group(1))] = path
+    published = _published_files(con, output_dir)
     missing = sorted(set(expected) - set(published))
     if missing:
         raise RuntimeError(

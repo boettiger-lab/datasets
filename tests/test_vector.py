@@ -2630,7 +2630,51 @@ class TestRepartitionSortRanges:
                 kv = {k: v for k, v in con.execute(
                     f"SELECT key::VARCHAR, value::VARCHAR FROM parquet_kv_metadata('{path}')"
                 ).fetchall() if k != "built_at"}
+                assert kv.pop("repartition_plan")
                 assert kv == whole[h0]["kv"]
+
+    @pytest.mark.timeout(60)
+    def test_restarted_part_skips_what_it_published(self, capsys):
+        """A preempted part began again from its first partition (#442)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src, chunks = self._fixture(tmpdir)
+            whole = self._run(tmpdir, src, chunks, "whole")
+            _, plan, _ = self._in_parts(tmpdir, src, chunks, "parts", 1)
+            con = duckdb.connect()
+            plan_id, = con.execute(f"SELECT value::VARCHAR FROM parquet_kv_metadata('{plan}')"
+                                   f" WHERE key::VARCHAR = 'repartition_plan'").fetchone()
+            common = dict(chunks_dir=chunks, output_dir=f"{tmpdir}/parts", source_parquet=src)
+            repartition_part(part=0, plan_url=plan, **common)
+            first, = Path(f"{tmpdir}/parts").glob("h0=*/data_0.parquet")
+            written = first.stat().st_mtime_ns
+
+            # The same plan with both partitions in one part, as if the pod had
+            # been preempted after the first.
+            one = f"{tmpdir}/one.parquet"
+            con.execute(f"COPY (SELECT * REPLACE (0 AS part) FROM read_parquet('{plan}')) TO '{one}'"
+                        f" (FORMAT PARQUET, KV_METADATA {{repartition_plan: '{plan_id}'}})")
+            capsys.readouterr()
+            repartition_part(part=0, plan_url=one, **common)
+            out = capsys.readouterr().out
+            assert "1 of 2 h0 partitions were published by an earlier attempt" in out
+            assert "Writing 1 h0 partitions" in out
+            assert first.stat().st_mtime_ns == written
+
+            def rows():
+                return {h0: con.execute(f"SELECT * FROM read_parquet('{tmpdir}/parts/h0={h0}/"
+                                        f"data_0.parquet')").fetchall() for h0 in self.H0S}
+            assert rows() == {h0: whole[h0]["rows"] for h0 in self.H0S}
+            repartition_part(part=0, plan_url=one, **common)
+            assert "2 of 2" in capsys.readouterr().out
+
+            # As many rows, but from another build, which has another plan or none.
+            for stamp in ("", ", KV_METADATA {repartition_plan: 'another'}"):
+                con.execute(f"COPY (SELECT * REPLACE ('old' AS name) FROM read_parquet('{first}',"
+                            f" hive_partitioning=false)) TO '{tmpdir}/old.parquet' (FORMAT PARQUET{stamp})")
+                os.replace(f"{tmpdir}/old.parquet", first)
+                repartition_part(part=0, plan_url=one, **common)
+                assert "1 of 2" in capsys.readouterr().out
+                assert rows() == {h0: whole[h0]["rows"] for h0 in self.H0S}
 
     @pytest.mark.timeout(60)
     def test_string_ids_survive_the_plan(self):
