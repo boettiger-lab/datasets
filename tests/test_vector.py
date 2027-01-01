@@ -2684,6 +2684,36 @@ class TestRepartitionSortRanges:
             with pytest.raises(RuntimeError, match="has 3 rows, but the plan has"):
                 finish_repartition(cleanup=False, **common)
 
+    @pytest.mark.timeout(60)
+    def test_parts_through_the_cli(self, monkeypatch):
+        """The three commands the generated manifests run."""
+        from hexbuild import cli
+        monkeypatch.delenv("CNG_REPARTITION_POD_ROWS", raising=False)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src, chunks = self._fixture(tmpdir)
+            whole = self._run(tmpdir, src, chunks, "whole")
+            base = ["hexbuild", "repartition", "--chunks-dir", chunks, "--output-dir",
+                    f"{tmpdir}/out", "--source-parquet", src, "--cleanup",
+                    "--memory-limit", "2GiB"]
+
+            def run(*args):
+                monkeypatch.setattr("sys.argv", base + list(args))
+                assert not cli.main()
+
+            for bad in (["--part", "0"], ["--finish"], ["--pod-rows", "5"]):
+                with pytest.raises(SystemExit, match="--plan"):
+                    run(*bad)
+            plan = ["--plan", f"{tmpdir}/plan.parquet"]
+            monkeypatch.setenv("CNG_REPARTITION_POD_ROWS", "1")
+            run(*plan)
+            assert not os.path.exists(f"{tmpdir}/out")
+            run(*plan, "--part", "0")
+            run(*plan, "--part", "1")
+            run(*plan, "--finish")
+            for h0 in self.H0S:
+                assert duckdb.sql(f"SELECT * FROM read_parquet('{tmpdir}/out/h0={h0}/data_0.parquet')"
+                                  ).fetchall() == whole[h0]["rows"]
+
     def test_pack_partitions(self):
         from hexbuild.vector.repartition import pack_partitions
         rows = {1: 250, 2: 60, 3: 50, 4: 40, 5: 10}

@@ -1797,6 +1797,8 @@ class TestStepManifestNamespace:
                 "ns-vector-pmtiles.yaml",
                 "ns-vector-hex.yaml",
                 "ns-vector-repartition.yaml",
+                "ns-vector-repartition-parts.yaml",   # #442
+                "ns-vector-repartition-finish.yaml",
                 "ns-vector-checksums.yaml",  # #340
                 "workflow.yaml",   # the orchestrator, which already had it
             }

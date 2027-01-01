@@ -1119,9 +1119,9 @@ def _dispatch(args):
     elif args.command == "repartition":
         from .vector import finish_repartition, repartition_by_h0, repartition_part
         if (args.finish or args.part is not None) and not args.plan:
-            parser.error("--part and --finish need the --plan they belong to")
+            raise SystemExit("--part and --finish need the --plan they belong to")
         if args.pod_rows and not args.plan:
-            parser.error("--pod-rows needs a --plan to write")
+            raise SystemExit("--pod-rows needs a --plan to write")
         shape = json.loads(args.build_shape) if args.build_shape else None
         if args.part is not None:
             repartition_part(
