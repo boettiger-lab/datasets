@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **A preempted repartition part skips what it has already published** (#442). It began again from its first partition; on a busy cluster, seven parts were preempted 29 times in 20 minutes. Each plan now has an id, which the partitions written for it carry in their parquet metadata as `repartition_plan`. A restarted part skips a partition with that id and the planned number of rows, so a file left by an earlier build is never taken for a finished one.
+
 ## [0.24.1] - 2027-01-01
 
 ### Added
