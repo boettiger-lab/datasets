@@ -111,6 +111,7 @@ rclone copy catalog/<dataset>/stac/stac-collection.json nrp:<bucket>/
 | `--cells-per-chunk` | 5,000,000 | Hex chunks are planned by estimated H3 cells. Lower it if hex pods OOM or straggle; raise it if there are too many tiny pods |
 | `--chunk-size` | (planned) | A fixed number of features per chunk instead of a plan. Mutually exclusive with `--cells-per-chunk` |
 | `--intermediate-chunk-size` | auto | Decrease if hex pods OOM during unnest step |
+| `--repartition-pod-rows` | 100,000,000 | A hex with more rows is repartitioned by several pods, each writing whole h0 partitions. Lower it if repartition pods are preempted or slow |
 
 `raster-workflow` additionally takes:
 

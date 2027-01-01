@@ -7,13 +7,18 @@ for efficient spatial querying.
 
 import math
 import os
+import re
 import shutil
 import subprocess
+import time
+from typing import Dict, List, Optional
+
 import duckdb
 from hexbuild.duckdb_memory import memory_bytes, to_duckdb_memory_limit
 from hexbuild.hex_checks import assert_h3_columns_unsigned
 from hexbuild.storage.s3 import configure_s3_credentials
 from ..provenance import kv_metadata_sql
+from .chunk_plan import TERMINATION_LOG
 from .geoparquet import covering_columns
 
 # Rows sorted at once when ordering one h0 partition (#339). A 50M-row range
@@ -60,43 +65,8 @@ def _sql_literal(value) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def repartition_by_h0(
-    chunks_dir: str,
-    output_dir: str,
-    source_parquet: str = None,
-    cleanup: bool = True,
-    memory_limit: str = None,
-    sort_range_rows: int = None,
-    usage_out: str = None,
-    shape: dict = None,
-) -> None:
-    """
-    Repartition chunks by h0 for efficient spatial querying.
-    Joins back attribute columns from source parquet (without geometry).
-
-    Args:
-        chunks_dir: S3 URL or local path to chunks directory
-        output_dir: S3 URL or local path to output directory
-        source_parquet: S3 URL to original parquet (for joining attributes)
-        cleanup: Whether to remove chunks directory after repartitioning
-        memory_limit: DuckDB memory limit (e.g. '27GiB'). Falls back to
-            DUCKDB_MEMORY_LIMIT env var. If neither is set, DuckDB auto-detects
-            (which may ignore container cgroup limits).
-        sort_range_rows: Most rows sorted at once (default: the
-            CNG_SORT_RANGE_ROWS env var, else default_sort_range_rows of the
-            memory limit, 50M rows per 40GiB and at most 50M). A
-            larger h0 partition is sorted in contiguous id ranges of about this
-            many rows, which are then streamed in order into its one file, so
-            scratch space tracks the range rather than the partition (#339).
-        usage_out: Write the hex pods' measured resource use, and memory
-            fitted against the plan's estimated cells, to this JSON file
-            (local or s3://) before the chunks and their markers are removed
-            (#382). Nothing is written when no chunk recorded its use.
-        shape: The build parameters that use is valid for, recorded with it.
-    """
-    print(f"Repartitioning chunks from {chunks_dir} to {output_dir}")
-
-    # Set up DuckDB connection with S3 credentials
+def _connect(memory_limit: str = None):
+    """(DuckDB connection bounded to this pod, its effective memory limit)."""
     con = duckdb.connect()
     configure_s3_credentials(con)
     con.execute('SET preserve_insertion_order=false')  # saves RAM
@@ -121,11 +91,21 @@ def repartition_by_h0(
     con.execute('SET http_timeout=1200')
     con.execute('SET http_retries=30')
     con.execute('SET arrow_large_buffer_size=true')
+    return con, effective_limit
 
-    # Create local temporary directory
-    local_dir = '/tmp/hex'
-    os.makedirs(local_dir, exist_ok=True)
 
+class _Chunks:
+    """What the steps need to know about the chunks: the id and finest H3
+    columns, and the query that joins one id range of one h0 to its attributes."""
+
+    def __init__(self, id_col, finest_h, join_sql, geom_col):
+        self.id_col = id_col
+        self.finest_h = finest_h
+        self.join_sql = join_sql
+        self.geom_col = geom_col
+
+
+def _describe_chunks(con, chunks_dir: str, source_parquet: str = None) -> _Chunks:
     # Read chunks (sparse format: ID_column, h10, h9, h8, h0)
     try:
         chunk_cols = [row[0] for row in con.execute(
@@ -165,6 +145,8 @@ def repartition_by_h0(
     h_cols = [c for c in chunk_cols if c.startswith('h') and c[1:].isdigit()]
     finest_h = max(h_cols, key=lambda c: int(c[1:]))
 
+    geom_col = None
+
     # If source parquet provided, join back all attributes (except geometry)
     if source_parquet:
         print(f'Joining attributes from {source_parquet}...')
@@ -175,7 +157,6 @@ def repartition_by_h0(
         # Use helper to find geometry column (case-insensitive or by GEOMETRY type)
         col_lower_map = {col.lower(): col for col in source_cols}
         col_types = dict(zip(desc['column_name'], desc['column_type']))
-        geom_col = None
         for name in ['geometry', 'geom', 'shape']:
             if name in col_lower_map:
                 geom_col = col_lower_map[name]
@@ -209,59 +190,67 @@ def repartition_by_h0(
             f" AND c.\"{chunk_id_col}\" BETWEEN {{lo}} AND {{hi}}"
             f" AND s.\"{chunk_id_col}\" BETWEEN {{lo}} AND {{hi}}"
         )
-
-        # Completeness guard (issue #170): the k8s hex Job is an indexed Job of
-        # `max-completions` chunks of `chunk-size` rows, so it only ever covers
-        # the first `max-completions × chunk-size` features. When the generator
-        # could not count the source up front it falls back to a default cap
-        # (e.g. 200k), and every downstream presence check still passes even
-        # though features past the cap were silently never hexed — only a
-        # post-build COUNT(DISTINCT id) catches it. Assert here, at the pipeline's
-        # natural endpoint (we hold both the hex output and the source), that
-        # every source feature with a non-null geometry made it into the hex. A
-        # shortfall is fatal: it turns silent data loss into a failed run.
-        #
-        # Null-geometry features are excluded because they legitimately produce
-        # no H3 cell (issue #169). Set CNG_SKIP_COMPLETENESS_CHECK=1 to bypass
-        # (e.g. a build with known-degenerate geometries that drop to 0 cells).
-        if os.environ.get('CNG_SKIP_COMPLETENESS_CHECK') not in ('1', 'true', 'True'):
-            geom_filter = f' WHERE "{geom_col}" IS NOT NULL' if geom_col else ''
-            source_features = con.execute(
-                f"SELECT COUNT(*) FROM read_parquet('{source_parquet}'){geom_filter}"
-            ).fetchone()[0]
-            hexed_features = con.execute(
-                f'SELECT COUNT(DISTINCT "{chunk_id_col}")'
-                f" FROM read_parquet('{chunks_dir}/*.parquet')"
-            ).fetchone()[0]
-            geom_note = ' with non-null geometry' if geom_col else ''
-            print(
-                f'  Completeness check: {hexed_features:,} of {source_features:,} '
-                f'source features{geom_note} present in hex output'
-            )
-            if hexed_features < source_features:
-                missing = source_features - hexed_features
-                raise RuntimeError(
-                    f"Hex output is incomplete: {hexed_features:,} of "
-                    f"{source_features:,} source features{geom_note} were hexed "
-                    f"({missing:,} missing). Likely causes, most likely first:\n"
-                    f"  1. A hex index failed or never ran: check the hex Job's "
-                    f"failedIndexes (`kubectl get job <name>-hex -o "
-                    f"jsonpath='{{.status.failedIndexes}}'`) and re-run those "
-                    f"indexes (#258).\n"
-                    f"  2. The fan-out was too small for the source: completions × "
-                    f"chunk size < {source_features:,} (issue #170). Re-run the hex "
-                    f"step with a larger --max-completions.\n"
-                    f"  3. Genuinely degenerate geometry that produces 0 H3 cells: "
-                    f"set CNG_SKIP_COMPLETENESS_CHECK=1 to proceed.\n"
-                    f"Chunks left in place at '{chunks_dir}' for inspection."
-                )
     else:
         print('No source parquet provided, proceeding without attribute join')
         join_sql = (
             f"SELECT * FROM read_parquet('{chunks_dir}/*.parquet') WHERE h0 = {{h0}}"
             f" AND \"{chunk_id_col}\" BETWEEN {{lo}} AND {{hi}}"
         )
+    return _Chunks(chunk_id_col, finest_h, join_sql, geom_col)
 
+
+def _check_complete(con, chunks_dir: str, source_parquet: str, chunk_id_col: str,
+                    geom_col: Optional[str]) -> None:
+    # Completeness guard (issue #170): the k8s hex Job is an indexed Job of
+    # `max-completions` chunks of `chunk-size` rows, so it only ever covers
+    # the first `max-completions × chunk-size` features. When the generator
+    # could not count the source up front it falls back to a default cap
+    # (e.g. 200k), and every downstream presence check still passes even
+    # though features past the cap were silently never hexed — only a
+    # post-build COUNT(DISTINCT id) catches it. Assert here, at the pipeline's
+    # natural endpoint (we hold both the hex output and the source), that
+    # every source feature with a non-null geometry made it into the hex. A
+    # shortfall is fatal: it turns silent data loss into a failed run.
+    #
+    # Null-geometry features are excluded because they legitimately produce
+    # no H3 cell (issue #169). Set CNG_SKIP_COMPLETENESS_CHECK=1 to bypass
+    # (e.g. a build with known-degenerate geometries that drop to 0 cells).
+    if os.environ.get('CNG_SKIP_COMPLETENESS_CHECK') in ('1', 'true', 'True'):
+        return
+    geom_filter = f' WHERE "{geom_col}" IS NOT NULL' if geom_col else ''
+    source_features = con.execute(
+        f"SELECT COUNT(*) FROM read_parquet('{source_parquet}'){geom_filter}"
+    ).fetchone()[0]
+    hexed_features = con.execute(
+        f'SELECT COUNT(DISTINCT "{chunk_id_col}")'
+        f" FROM read_parquet('{chunks_dir}/*.parquet')"
+    ).fetchone()[0]
+    geom_note = ' with non-null geometry' if geom_col else ''
+    print(
+        f'  Completeness check: {hexed_features:,} of {source_features:,} '
+        f'source features{geom_note} present in hex output'
+    )
+    if hexed_features < source_features:
+        missing = source_features - hexed_features
+        raise RuntimeError(
+            f"Hex output is incomplete: {hexed_features:,} of "
+            f"{source_features:,} source features{geom_note} were hexed "
+            f"({missing:,} missing). Likely causes, most likely first:\n"
+            f"  1. A hex index failed or never ran: check the hex Job's "
+            f"failedIndexes (`kubectl get job <name>-hex -o "
+            f"jsonpath='{{.status.failedIndexes}}'`) and re-run those "
+            f"indexes (#258).\n"
+            f"  2. The fan-out was too small for the source: completions × "
+            f"chunk size < {source_features:,} (issue #170). Re-run the hex "
+            f"step with a larger --max-completions.\n"
+            f"  3. Genuinely degenerate geometry that produces 0 H3 cells: "
+            f"set CNG_SKIP_COMPLETENESS_CHECK=1 to proceed.\n"
+            f"Chunks left in place at '{chunks_dir}' for inspection."
+        )
+
+
+def _plan_ranges(con, chunks_dir: str, chunk_id_col: str, range_rows: int) -> None:
+    """Plan the sort into the table ``_ranges`` (h0, rid, lo, hi, n)."""
     # Plan each h0 partition as contiguous id ranges of about sort_range_rows
     # rows (#339). One COPY ... ORDER BY over a whole partition makes DuckDB
     # sort every joined row, attributes included, before writing any of them,
@@ -271,11 +260,8 @@ def repartition_by_h0(
     # tracks one range. Each feature goes to the range its first row falls
     # in, so a feature's rows are never split between ranges and a range holds
     # at most the budget plus the rest of its last feature.
-    range_rows = int(sort_range_rows or os.environ.get('CNG_SORT_RANGE_ROWS')
-                     or default_sort_range_rows(effective_limit))
-    if range_rows < 1:
-        raise ValueError(f"sort_range_rows must be positive, got {range_rows}")
-    plan = con.execute(f"""
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE _ranges AS
         WITH per_id AS (
             SELECT h0, "{chunk_id_col}" AS id, count(*) AS n
             FROM read_parquet('{chunks_dir}/*.parquet') GROUP BY ALL),
@@ -285,18 +271,25 @@ def repartition_by_h0(
                                 ROWS UNBOUNDED PRECEDING) - n AS first_row
             FROM per_id)
         -- A feature belongs to the range its first row falls in.
-        SELECT h0, first_row // {range_rows} AS rid, min(id), max(id), sum(n)::BIGINT
+        SELECT h0, first_row // {range_rows} AS rid, min(id) AS lo, max(id) AS hi,
+               sum(n)::BIGINT AS n
         FROM ranged
         GROUP BY h0, rid ORDER BY h0, rid
-    """).fetchall()
-    if not plan:
+    """)
+    if not con.execute("SELECT count(*) FROM _ranges").fetchone()[0]:
         raise RuntimeError(
             f"No parquet files found in chunks directory '{chunks_dir}'. "
             f"The hex job may have produced no output (all cells empty?)."
         )
-    partitions = {}
-    for h0, _rid, lo, hi, n in plan:
-        partitions.setdefault(h0, []).append((lo, hi, n))
+
+
+def _write_partitions(con, chunks_dir: str, output_dir: str, chunks: _Chunks,
+                      partitions: Dict[int, list], range_rows: int) -> None:
+    """Sort, check and publish each h0 partition in *partitions*, one at a time."""
+    chunk_id_col, finest_h, join_sql = chunks.id_col, chunks.finest_h, chunks.join_sql
+    # Create local temporary directory
+    local_dir = '/tmp/hex'
+    os.makedirs(local_dir, exist_ok=True)
 
     print(f'Writing {len(partitions)} h0 partitions one at a time (bounded memory, '
           f'at most ~{range_rows:,} rows sorted at once)...')
@@ -322,8 +315,8 @@ def repartition_by_h0(
         return (f"SELECT * FROM ({join_sql.format(h0=h0, lo=lo, hi=hi)})"
                 f" ORDER BY \"{chunk_id_col}\", \"{finest_h}\"")
 
-    any_written = False
     for h0, ranges in partitions.items():
+        started = time.monotonic()
         local_partition = os.path.join(local_dir, f'h0={h0}')
         os.makedirs(local_partition, exist_ok=True)
         local_file = os.path.join(local_partition, 'data_0.parquet')
@@ -386,24 +379,227 @@ def repartition_by_h0(
             shutil.copytree(local_partition, dest, dirs_exist_ok=True)
 
         shutil.rmtree(local_partition)
-        any_written = True
-        print(f'  h0={h0} done')
+        print(f'  h0={h0} done: {written:,} rows in {time.monotonic() - started:,.0f} s')
 
-    if not any_written:
+    print('Cleaning up local directory...')
+    shutil.rmtree(local_dir, ignore_errors=True)
+
+
+def _partitions(con, relation: str, where: str = "true") -> Dict[int, list]:
+    """{h0: [(lo, hi, rows), ...] in id order} from a planned ranges table."""
+    partitions = {}
+    for h0, lo, hi, n in con.execute(
+            f"SELECT h0, lo, hi, n FROM {relation} WHERE {where} ORDER BY h0, rid").fetchall():
+        partitions.setdefault(h0, []).append((lo, hi, n))
+    return partitions
+
+
+def pack_partitions(rows: Dict[int, int], pod_rows: int) -> List[List[int]]:
+    """Group h0 partitions into pods of at most *pod_rows* rows (#442).
+
+    A partition is never divided, so one larger than *pod_rows* gets a pod to
+    itself. Smaller ones share, first fit from the largest down: a pod per cell
+    would cost more in scheduling than a cell of a few thousand rows takes.
+    """
+    pods, room = [], []
+    for h0, n in sorted(rows.items(), key=lambda kv: (-kv[1], kv[0])):
+        for i, left in enumerate(room):
+            if n <= left:
+                pods[i].append(h0)
+                room[i] -= n
+                break
+        else:
+            pods.append([h0])
+            room.append(pod_rows - n)
+    return pods
+
+
+def _write_plan(con, pods: List[List[int]], plan_url: str) -> None:
+    """Write ``_ranges`` with the pod each partition belongs to, as parquet, so
+    the id bounds keep the type of the id column."""
+    if not plan_url.startswith("s3://"):
+        os.makedirs(os.path.dirname(plan_url) or ".", exist_ok=True)
+    con.execute("CREATE OR REPLACE TEMP TABLE _pods (h0 UBIGINT, part INTEGER)")
+    con.executemany("INSERT INTO _pods VALUES (?, ?)",
+                    [(h0, i) for i, pod in enumerate(pods) for h0 in pod])
+    con.execute(f"COPY (SELECT p.part, r.* FROM _ranges r JOIN _pods p ON r.h0 = p.h0"
+                f" ORDER BY part, h0, rid) TO '{plan_url}' (FORMAT PARQUET)")
+
+
+def _report_parts(parts: int, termination_log: Optional[str]) -> None:
+    """Tell the workflow how many part pods to run: 0 when none are needed.
+    Written last, so it never reports work that is not done or a plan that
+    does not exist."""
+    if termination_log and os.path.exists(termination_log):
+        try:
+            with open(termination_log, "w") as f:
+                f.write(f"parts={parts}\n")
+        except OSError:
+            pass
+
+
+def repartition_by_h0(
+    chunks_dir: str,
+    output_dir: str,
+    source_parquet: str = None,
+    cleanup: bool = True,
+    memory_limit: str = None,
+    sort_range_rows: int = None,
+    usage_out: str = None,
+    shape: dict = None,
+    plan_url: str = None,
+    pod_rows: int = None,
+    termination_log: Optional[str] = TERMINATION_LOG,
+) -> int:
+    """
+    Repartition chunks by h0 for efficient spatial querying.
+    Joins back attribute columns from source parquet (without geometry).
+
+    Args:
+        chunks_dir: S3 URL or local path to chunks directory
+        output_dir: S3 URL or local path to output directory
+        source_parquet: S3 URL to original parquet (for joining attributes)
+        cleanup: Whether to remove chunks directory after repartitioning
+        memory_limit: DuckDB memory limit (e.g. '27GiB'). Falls back to
+            DUCKDB_MEMORY_LIMIT env var. If neither is set, DuckDB auto-detects
+            (which may ignore container cgroup limits).
+        sort_range_rows: Most rows sorted at once (default: the
+            CNG_SORT_RANGE_ROWS env var, else default_sort_range_rows of the
+            memory limit, 50M rows per 40GiB and at most 50M). A
+            larger h0 partition is sorted in contiguous id ranges of about this
+            many rows, which are then streamed in order into its one file, so
+            scratch space tracks the range rather than the partition (#339).
+        usage_out: Write the hex pods' measured resource use, and memory
+            fitted against the plan's estimated cells, to this JSON file
+            (local or s3://) before the chunks and their markers are removed
+            (#382). Nothing is written when no chunk recorded its use.
+        shape: The build parameters that use is valid for, recorded with it.
+        plan_url: Where to write the plan if the work is divided among pods
+            (#442). None always does everything here.
+        pod_rows: Divide the work when it is more than this many rows: write
+            *plan_url* and stop, for `repartition_part` and
+            `finish_repartition` to carry on. Defaults to the
+            CNG_REPARTITION_POD_ROWS env var, which the workflow orchestrator
+            sets; without it, as when the manifest is applied by hand or
+            submitted to Armada, everything is done here.
+        termination_log: Where the number of parts is reported to Kubernetes.
+
+    Returns:
+        The number of parts planned, or 0 when everything was done here.
+    """
+    print(f"Repartitioning chunks from {chunks_dir} to {output_dir}")
+    con, effective_limit = _connect(memory_limit)
+    chunks = _describe_chunks(con, chunks_dir, source_parquet)
+    if source_parquet:
+        _check_complete(con, chunks_dir, source_parquet, chunks.id_col, chunks.geom_col)
+
+    range_rows = int(sort_range_rows or os.environ.get('CNG_SORT_RANGE_ROWS')
+                     or default_sort_range_rows(effective_limit))
+    if range_rows < 1:
+        raise ValueError(f"sort_range_rows must be positive, got {range_rows}")
+    _plan_ranges(con, chunks_dir, chunks.id_col, range_rows)
+    partitions = _partitions(con, "_ranges")
+
+    if pod_rows is None:
+        pod_rows = int(os.environ.get('CNG_REPARTITION_POD_ROWS') or 0)
+    if pod_rows < 0:
+        raise ValueError(f"pod_rows must not be negative, got {pod_rows}")
+    if plan_url and pod_rows:
+        rows = {h0: sum(n for _, _, n in ranges) for h0, ranges in partitions.items()}
+        pods = pack_partitions(rows, pod_rows)
+        if len(pods) > 1:
+            _write_plan(con, pods, plan_url)
+            print(f"Planned {len(rows)} h0 partitions, {sum(rows.values()):,} rows, as "
+                  f"{len(pods)} parts of at most ~{pod_rows:,} rows (largest partition: "
+                  f"{max(rows.values()):,} rows): {plan_url}")
+            print("No hex is written yet. The part pods write the partitions, then the "
+                  "finish step checks them and removes the chunks.")
+            _report_parts(len(pods), termination_log)
+            return len(pods)
+
+    _write_partitions(con, chunks_dir, output_dir, chunks, partitions, range_rows)
+    _finish(con, chunks_dir, output_dir, cleanup, usage_out, shape)
+    _report_parts(0, termination_log)
+    return 0
+
+
+def repartition_part(
+    chunks_dir: str,
+    output_dir: str,
+    plan_url: str,
+    part: int,
+    source_parquet: str = None,
+    memory_limit: str = None,
+) -> None:
+    """Write the h0 partitions of one part of a plan (#442).
+
+    A part past the end of the plan is a surplus pod and does nothing. The
+    chunks are left in place, so a part can be run again at any time before
+    `finish_repartition`.
+    """
+    con, _ = _connect(memory_limit)
+    plan = f"read_parquet('{plan_url}')"
+    partitions = _partitions(con, plan, f"part = {int(part)}")
+    if not partitions:
+        parts = con.execute(f"SELECT max(part) + 1 FROM {plan}").fetchone()[0]
+        print(f"Part {part} is past the plan's {parts} parts: nothing to do.")
+        return
+    chunks = _describe_chunks(con, chunks_dir, source_parquet)
+    largest = max(n for ranges in partitions.values() for _, _, n in ranges)
+    print(f"Part {part}:")
+    _write_partitions(con, chunks_dir, output_dir, chunks, partitions, largest)
+
+
+def finish_repartition(
+    chunks_dir: str,
+    output_dir: str,
+    plan_url: str,
+    cleanup: bool = True,
+    memory_limit: str = None,
+    usage_out: str = None,
+    shape: dict = None,
+) -> None:
+    """Check that every planned partition is published, then remove the chunks (#442).
+
+    Each part checked its own files before uploading them. This reads the
+    published footers back, since a part that never ran leaves a hole that
+    nothing else would notice once the chunks are gone.
+    """
+    con, _ = _connect(memory_limit)
+    expected = dict(con.execute(
+        f"SELECT h0::UBIGINT, sum(n)::BIGINT FROM read_parquet('{plan_url}') GROUP BY h0").fetchall())
+    hex_glob = f"{output_dir.rstrip('/')}/h0=*/data_0.parquet"
+    published = {}
+    for (path,) in con.execute(f"SELECT file FROM glob('{hex_glob}')").fetchall():
+        published[int(re.search(r"h0=(\d+)/data_0\.parquet$", path).group(1))] = path
+    missing = sorted(set(expected) - set(published))
+    if missing:
         raise RuntimeError(
-            f"No partitions written — all chunks appear to be empty. "
-            f"Check that the hex job in '{chunks_dir}' produced non-empty output."
-        )
+            f"{len(missing)} of {len(expected)} planned h0 partitions are missing from "
+            f"'{output_dir}': {missing[:10]}. Re-run their parts. Chunks left in place "
+            f"at '{chunks_dir}'.")
+    for h0, n in sorted(expected.items()):
+        written = con.execute(
+            f"SELECT count(*) FROM read_parquet('{published[h0]}')").fetchone()[0]
+        if written != n:
+            raise RuntimeError(
+                f"h0={h0}: '{published[h0]}' has {written:,} rows, but the plan has "
+                f"{n:,}. It may be left from an earlier build. Re-run its part. Chunks "
+                f"left in place at '{chunks_dir}'.")
+    print(f"All {len(expected)} planned h0 partitions are published, "
+          f"{sum(expected.values()):,} rows")
+    _finish(con, chunks_dir, output_dir, cleanup, usage_out, shape)
 
+
+def _finish(con, chunks_dir: str, output_dir: str, cleanup: bool,
+            usage_out: str = None, shape: dict = None) -> None:
+    """The steps over the whole output: column types, measured use, cleanup."""
     # Assert H3 index columns are UBIGINT through the consumer (hive glob) path,
     # before cleaning up the chunks. Raises on a non-UBIGINT h{N>=1} column
     # (issue #102), leaving chunks intact for debugging if it fails.
     hex_glob = f"{output_dir.rstrip('/')}/h0=*/data_0.parquet"
     print(f'Asserting H3 columns are UBIGINT via {hex_glob}...')
     assert_h3_columns_unsigned(lambda sql: con.execute(sql).fetchall(), hex_glob)
-
-    print('Cleaning up local directory...')
-    shutil.rmtree(local_dir, ignore_errors=True)
 
     print('✓ Repartitioning complete!')
 

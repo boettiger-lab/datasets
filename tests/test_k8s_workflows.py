@@ -1797,6 +1797,8 @@ class TestStepManifestNamespace:
                 "ns-vector-pmtiles.yaml",
                 "ns-vector-hex.yaml",
                 "ns-vector-repartition.yaml",
+                "ns-vector-repartition-parts.yaml",   # #442
+                "ns-vector-repartition-finish.yaml",
                 "ns-vector-checksums.yaml",  # #340
                 "workflow.yaml",   # the orchestrator, which already had it
             }
@@ -2943,7 +2945,7 @@ class TestOrchestratorStopsOnFailedStep:
         assert "condition=complete" not in script
         assert "wait_job() {" in script and '*" Failed "*)' in script
         # A planned hex Job is applied through `kubectl patch --local -f` (#124).
-        applied = re.findall(r"kubectl (?:apply|patch --local) -f /yamls/(\S+)\.yaml", script)
+        applied = re.findall(r"kubectl (?:apply|patch --local|set env --local) -f /yamls/(\S+)\.yaml", script)
         waited = re.findall(r"^wait_job (\S+) ", script, flags=re.M)
         assert applied and set(waited) == set(applied) - set(background)
         for step in steps:
@@ -2969,6 +2971,135 @@ class TestOrchestratorStopsOnFailedStep:
                                      bucket="b", output_dir=tmpdir)
             script = self._script(tmpdir)
         self._check(script, ["setup-bucket", "hex", "checksums"])
+
+
+class TestRepartitionParts:
+    """Issue #442: a hex too big for one repartition pod is divided among pods
+    that each write whole h0 partitions. The pod count is known only at run
+    time, so the orchestrator reads it from the repartition pod."""
+
+    @staticmethod
+    def _generate(tmpdir, mocker, **kwargs):
+        mocker.patch('hexbuild.k8s.workflows._count_source_features', return_value=5000)
+        generate_dataset_workflow(dataset_name="big/ds", source_urls="https://example.com/x.gdb",
+                                  bucket="b", output_dir=tmpdir, h3_resolution=8, **kwargs)
+        wf = yaml.safe_load((Path(tmpdir) / "workflow.yaml").read_text())
+        return wf["spec"]["template"]["spec"]["containers"][0]["args"][0]
+
+    @staticmethod
+    def _job(tmpdir, step):
+        return yaml.safe_load((Path(tmpdir) / f"big-ds-{step}.yaml").read_text())
+
+    @staticmethod
+    def _container(job):
+        return job["spec"]["template"]["spec"]["containers"][0]
+
+    @pytest.mark.timeout(10)
+    def test_manifests(self, mocker):
+        plan = "--plan s3://b/big/ds/_repartition_plan.parquet"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._generate(tmpdir, mocker, max_parallelism=20)
+            first, parts, finish = (self._job(tmpdir, f"repartition{s}")
+                                    for s in ("", "-parts", "-finish"))
+            configmap = yaml.safe_load((Path(tmpdir) / "configmap.yaml").read_text())
+        for step in ("repartition", "repartition-parts", "repartition-finish"):
+            assert f"big-ds-{step}.yaml" in configmap["data"]
+
+        # Applied by hand, the first job must do everything, so it must not
+        # carry the switch.
+        c = self._container(first)
+        assert plan in c["command"][-1]
+        assert "CNG_REPARTITION_POD_ROWS" not in str(first) and "--pod-rows" not in str(first)
+
+        assert parts["metadata"]["name"] == "big-ds-repartition-parts"
+        assert parts["spec"]["completionMode"] == "Indexed"
+        assert parts["spec"]["completions"] == 122 and parts["spec"]["parallelism"] == 20
+        assert parts["spec"]["podFailurePolicy"]["rules"][0]["action"] == "Ignore"
+        p = self._container(parts)
+        assert plan in p["command"][-1] and "--part ${JOB_COMPLETION_INDEX}" in p["command"][-1]
+        # The ranges were planned for the first pod's memory, so the parts match it.
+        assert p["resources"] == c["resources"]
+        assert p["env"] == c["env"] and p["volumeMounts"] == c["volumeMounts"]
+
+        # Short, repeatable units run at opportunistic on NRP (#395).
+        assert parts["spec"]["template"]["spec"]["priorityClassName"] == "opportunistic"
+        assert "priorityClassName" not in first["spec"]["template"]["spec"]
+
+        f = self._container(finish)
+        assert plan in f["command"][-1] and "--finish" in f["command"][-1]
+        assert "--usage-out s3://b/big/ds.usage.json" in f["command"][-1]
+        assert {"name": "CNG_POD_CPU", "value": f["resources"]["requests"]["cpu"]} in f["env"]
+
+    @pytest.mark.timeout(10)
+    @pytest.mark.parametrize("kwargs", [{"repartition_pod_rows": 0}, {"backend": "armada"}])
+    def test_one_pod_when_nothing_could_start_the_parts(self, mocker, kwargs):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._generate(tmpdir, mocker)
+            script = self._generate(tmpdir, mocker, **kwargs)
+            # None left from the first generation, in either form.
+            assert not list(Path(tmpdir).glob("*repartition-*"))
+            assert "--plan s3" not in self._container(self._job(tmpdir, "repartition"))["command"][-1]
+        assert "CNG_REPARTITION_POD_ROWS" not in script and "repartition-parts" not in script
+
+    @pytest.mark.timeout(10)
+    def test_parts_keep_a_requested_priority(self, mocker):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            self._generate(tmpdir, mocker, priority_class="")
+            spec = self._job(tmpdir, "repartition-parts")["spec"]["template"]["spec"]
+        assert "priorityClassName" not in spec
+
+    def test_cli_default_matches(self):
+        import inspect
+        from hexbuild import cli
+        from hexbuild.k8s.workflows import DEFAULT_REPARTITION_POD_ROWS
+        assert DEFAULT_REPARTITION_POD_ROWS == 100_000_000
+        assert '"--repartition-pod-rows", type=int, default=100_000_000' in inspect.getsource(cli)
+
+    def _orchestrate(self, tmpdir, script, message):
+        """Run the orchestrator's repartition step against a stand-in kubectl
+        that completes every job and reports *message*; return the calls."""
+        import os
+        import subprocess
+        step = script[script.index('echo "Step 3: Repartitioning'):script.index('echo "Step 4:')]
+        (Path(tmpdir) / "kubectl").write_text(
+            '#!/bin/bash\n'
+            'echo "$*" >> "$CALLS"\n'
+            'case "$*" in\n'
+            '  "get pods"*) echo "$MESSAGE" ;;\n'
+            '  "apply"*"-f -") cat > /dev/null ;;\n'
+            'esac\n')
+        (Path(tmpdir) / "kubectl").chmod(0o755)
+        calls = Path(tmpdir) / "calls"
+        run = subprocess.run(
+            ["bash", "-c", 'set -e\nwait_job() { echo "wait $1" >> "$CALLS"; }\n' + step],
+            env={**os.environ, "PATH": f"{tmpdir}:{os.environ['PATH']}",
+                 "CALLS": str(calls), "MESSAGE": message},
+            capture_output=True, text=True)
+        return run, calls.read_text()
+
+    @pytest.mark.timeout(20)
+    def test_orchestrator_follows_what_the_pod_reports(self, mocker):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            script = self._generate(tmpdir, mocker, max_parallelism=5, repartition_pod_rows=7000)
+
+            run, calls = self._orchestrate(tmpdir, script, "parts=0")
+            assert run.returncode == 0, run.stderr
+            assert "CNG_REPARTITION_POD_ROWS=7000" in calls
+            assert "wait big-ds-repartition\n" in calls
+            assert "-parts" not in calls and "-finish" not in calls
+
+            (Path(tmpdir) / "calls").unlink()
+            run, calls = self._orchestrate(tmpdir, script, "parts=12")
+            assert run.returncode == 0, run.stderr
+            assert '{"spec":{"completions":12,"parallelism":5}}' in calls
+            waits = [c for c in calls.splitlines() if c.startswith("wait")]
+            assert waits == ["wait big-ds-repartition", "wait big-ds-repartition-parts",
+                             "wait big-ds-repartition-finish"]
+
+            # An older image, or a pod already gone: no report, so no guess.
+            (Path(tmpdir) / "calls").unlink()
+            run, calls = self._orchestrate(tmpdir, script, "")
+            assert run.returncode == 1 and "refusing to guess" in run.stdout
 
 
 class TestConfigMapOwnedByOrchestrator:
