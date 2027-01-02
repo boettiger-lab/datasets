@@ -12,14 +12,16 @@ The chunked backend splits the work three ways:
 * **overview**: one pod tiles the low zooms (below ``split_zoom``) from the
   whole dataset, simplified to the overview's resolution. Low zooms are where
   every part would land in the same few tiles; built in one pass, tippecanoe
-  sees all the features and drops the densest consistently.
+  sees all the features and drops them consistently.
 * **merge**: ``tile-join -pk`` of the overview and the parts.
 
-This module holds the piece the parts and the overview share: reading one row
-range of the GeoParquet, optionally simplified, into a local parquet that
-``ogr2ogr`` turns into tippecanoe's input.
+This module holds the pieces these pods share: reading one row range of the
+GeoParquet, optionally simplified, into a local parquet that ``ogr2ogr`` turns
+into tippecanoe's input; and choosing which features tippecanoe drops from a tile
+over its size limit, which the single-pod build uses too.
 """
 
+import os
 from typing import Optional, Tuple
 
 #: First zoom the parts build; the overview builds every zoom below it. At z7 a
@@ -30,6 +32,48 @@ DEFAULT_SPLIT_ZOOM = 7
 
 #: tippecanoe's default tile detail: 2**12 = 4096 units across a tile.
 _TILE_DETAIL = 4096
+
+#: What tippecanoe drops first from a tile over its size limit (#452). Each flag
+#: applies one threshold to a whole zoom, and each ruins the other's layers:
+#:
+#: * "densest" ranks a feature by the distance to its neighbour, whatever its
+#:   size. A dense cluster on one continent then removes country-sized polygons
+#:   on another, if they have small neighbours.
+#: * "smallest" keeps those. But where sizes are alike, as in a grid, the
+#:   threshold takes whole regions at once and most of the map is blank.
+DROP_DENSEST = "--coalesce-densest-as-needed --drop-densest-as-needed"
+DROP_SMALLEST = "--drop-smallest-as-needed"
+
+#: Drop the smallest first when the largest tenth of the polygons hold at least
+#: this share of their area. Alike polygons score about 0.1, and lognormal
+#: parcels (sigma 1 in width) about 0.76.
+SIZE_VARIES_SHARE = 0.5
+
+
+def drop_flags(parquet_url: str) -> str:
+    """The tippecanoe flags that suit the polygons in *parquet_url* (#452).
+
+    A layer with no polygons gets the densest flags: points have no size, and
+    lines lost nothing to them in the fixtures on #452.
+    """
+    from .h3_tiling import setup_duckdb_connection, find_geometry_column
+    from ..duckdb_memory import to_duckdb_memory_limit
+    from ..storage.s3 import configure_s3_credentials
+
+    con = setup_duckdb_connection()
+    configure_s3_credentials(con)
+    if os.environ.get("DUCKDB_MEMORY_LIMIT"):
+        con.execute(f"SET memory_limit='{to_duckdb_memory_limit(os.environ['DUCKDB_MEMORY_LIMIT'])}'")
+    con.execute(f"CREATE VIEW drop_source AS SELECT * FROM read_parquet('{parquet_url}')")
+    geom = find_geometry_column(con, "drop_source")
+    con.execute(f"""CREATE TEMP TABLE areas AS
+        SELECT a FROM (SELECT ST_Area("{geom}")::FLOAT AS a FROM drop_source) WHERE a > 0""")
+    # Strictly above the quantile, so polygons of one size score 0.
+    share = con.execute("""SELECT sum(a) FILTER (a > (SELECT approx_quantile(a, 0.9) FROM areas))
+                                  / sum(a) FROM areas""").fetchone()[0] or 0.0
+    flags = DROP_SMALLEST if share >= SIZE_VARIES_SHARE else DROP_DENSEST
+    print(f"The largest tenth of the polygons hold {share:.0%} of their area: {flags}")
+    return flags
 
 
 def chunk_bounds(n_rows: int, n_chunks: int, index: int) -> Tuple[int, int]:

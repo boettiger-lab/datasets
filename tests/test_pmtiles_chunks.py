@@ -285,7 +285,7 @@ class TestChunkedWorkflow:
         part_line = next(ln for ln in _script(files["wet-nwi-pmtiles-parts.yaml"]).splitlines()
                          if ln.startswith("tippecanoe "))
         assert f"-Z {DEFAULT_SPLIT_ZOOM} -z 13" in part_line
-        assert " -r1 " in part_line and "--drop-densest-as-needed" in part_line
+        assert " -r1 " in part_line and "$DROP_FLAGS" in part_line
         overview = _script(files["wet-nwi-pmtiles-overview.yaml"])
         assert f"-z {DEFAULT_SPLIT_ZOOM - 1}" in overview
         assert f"--simplify {overview_tolerance(DEFAULT_SPLIT_ZOOM)!r}" in overview

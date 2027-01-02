@@ -3,6 +3,7 @@ Command-line interface for hexbuild toolkit.
 """
 
 import argparse
+import contextlib
 import json
 import shlex
 import sys
@@ -723,6 +724,11 @@ def main():
     chunk_pm_parser.add_argument("--simplify", type=float, default=None, metavar="TOL",
                                  help="Simplify geometry to this tolerance in its own units (the overview pod)")
 
+    drop_pm_parser = subparsers.add_parser(
+        "pmtiles-drop-flags",
+        help="Print the tippecanoe drop flags that suit a GeoParquet's polygon sizes (#452)")
+    drop_pm_parser.add_argument("source", help="The GeoParquet to tile (local or s3://)")
+
     check_pm_parser = subparsers.add_parser(
         "pmtiles-check",
         help="Report PMTiles tiles over the 500 KB tile size limit (#83)")
@@ -1371,6 +1377,13 @@ def _dispatch(args):
         from .vector.pmtiles_chunks import extract_chunk
         extract_chunk(args.input, args.output, n_chunks=args.chunks, index=args.index,
                       simplify=args.simplify)
+
+    elif args.command == "pmtiles-drop-flags":
+        from .vector.pmtiles_chunks import drop_flags
+        # The caller reads stdout into a shell variable, so only the flags go there.
+        with contextlib.redirect_stdout(sys.stderr):
+            flags = drop_flags(args.source)
+        print(flags)
 
     elif args.command == "pmtiles-check":
         from .vector.pmtiles import oversized_tiles, TILE_SIZE_LIMIT

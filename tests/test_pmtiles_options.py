@@ -7,6 +7,7 @@ overview when nothing lies below the split zoom.
 """
 
 import json
+import math
 import random
 import shutil
 import subprocess
@@ -49,7 +50,7 @@ class TestSinglePod:
     def test_defaults_are_unchanged(self, tmp_path):
         s = _script(_generate(tmp_path)["parcels-ca-pmtiles.yaml"])
         tip = _line(s, "tippecanoe ")
-        assert "--drop-densest-as-needed" in tip and "-Z 0 -z 13" in tip
+        assert "$DROP_FLAGS" in tip and "-Z 0 -z 13" in tip
         assert "-select" not in _line(s, "ogr2ogr ")
 
     def test_zoom_range_columns_and_no_drop(self, tmp_path):
@@ -59,7 +60,7 @@ class TestSinglePod:
         tip = _line(s, "tippecanoe ")
         assert "-Z 12 -z 16" in tip
         assert "--no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction" in tip
-        assert "densest" not in tip
+        assert "DROP_FLAGS" not in s
         assert "-select '_cng_fid,apn,owner name'" in _line(s, "ogr2ogr ")
 
     def test_the_feature_id_is_not_repeated(self, tmp_path):
@@ -82,7 +83,7 @@ class TestChunked:
         assert "-select _cng_fid,apn" in _line(parts, "ogr2ogr ")
         overview = _script(files["parcels-ca-pmtiles-overview.yaml"])
         tip = _line(overview, "tippecanoe ")
-        assert "--drop-densest-as-needed" in tip and "-Z 0 -z 6" in tip
+        assert "$DROP_FLAGS" in tip and "-Z 0 -z 6" in tip
         assert "-select _cng_fid,apn" in _line(overview, "ogr2ogr ")
         assert "Tiles over 500 KB are expected" in _script(files["parcels-ca-pmtiles-merge.yaml"])
 
@@ -159,12 +160,103 @@ class TestLossless:
                     "geometry": {"type": "Point",
                                  "coordinates": [-122.27 + (i % 141) * 1e-5, 37.87 + (i // 141) * 1e-5]},
                 }) + "\n")
-        from hexbuild.k8s.workflows import _TIPPECANOE_DROP_FLAGS, _TIPPECANOE_NO_DROP_FLAGS
+        from hexbuild.k8s.workflows import _TIPPECANOE_NO_DROP_FLAGS
+        from hexbuild.vector.pmtiles_chunks import DROP_DENSEST
         counts = {}
-        for name, flags in (("drop", _TIPPECANOE_DROP_FLAGS), ("nodrop", _TIPPECANOE_NO_DROP_FLAGS)):
+        for name, flags in (("drop", DROP_DENSEST), ("nodrop", _TIPPECANOE_NO_DROP_FLAGS)):
             out = tmp_path / f"{name}.pmtiles"
             subprocess.run(["tippecanoe", "-q", "-o", str(out), "-l", "d", "-r1", *flags.split(),
                             "-Z", "10", "-z", "10", "--force", str(src)], check=True)
             counts[name] = self._features_at(out, 10)
         assert counts["nodrop"] == 20_000
         assert counts["drop"] < 20_000
+
+
+def _square(x, y, r):
+    return [[[x - r, y - r], [x + r, y - r], [x + r, y + r], [x - r, y + r], [x - r, y - r]]]
+
+
+@needs_tippecanoe
+@pytest.mark.timeout(180)
+class TestDropFlags:
+    """Which features a full tile loses, chosen from the polygons' sizes (#452)."""
+
+    def _tile(self, tmp_path, polygons, zoom, rng, note_bytes):
+        """(flags chosen, {flags: ids kept at *zoom*}) for a layer of polygons."""
+        from hexbuild.vector.h3_tiling import setup_duckdb_connection
+        from hexbuild.vector.pmtiles_chunks import DROP_DENSEST, DROP_SMALLEST, drop_flags
+        src = tmp_path / "in.geojsonl"
+        with open(src, "w") as f:
+            for i, rings in enumerate(polygons):
+                f.write(json.dumps({"type": "Feature",
+                                    "properties": {"_cng_fid": i, "note": rng.randbytes(note_bytes).hex()},
+                                    "geometry": {"type": "Polygon", "coordinates": rings}}) + "\n")
+        parquet = tmp_path / "in.parquet"
+        setup_duckdb_connection().execute(
+            f"COPY (SELECT geometry FROM"
+            f" read_json('{src}', format='newline_delimited')) TO '{parquet}' (FORMAT PARQUET)")
+        kept = {}
+        for flags in (DROP_DENSEST, DROP_SMALLEST):
+            out = tmp_path / "out.pmtiles"
+            z = str(zoom)
+            subprocess.run(["tippecanoe", "-q", "-o", str(out), "-l", "d", "-r1", *flags.split(),
+                            "-Z", z, "-z", z, "--force", str(src)], check=True)
+            doc = json.loads(subprocess.run(["tippecanoe-decode", "-Z", z, "-z", z, str(out)],
+                                            capture_output=True, text=True, check=True).stdout)
+            kept[flags] = {f["properties"]["_cng_fid"] for tile in doc["features"]
+                           for layer in tile["features"] for f in layer["features"]}
+        return drop_flags(str(parquet)), kept
+
+    def test_large_polygons_outlast_a_dense_cluster_elsewhere(self, tmp_path):
+        from hexbuild.vector.pmtiles_chunks import DROP_DENSEST, DROP_SMALLEST
+        rng = random.Random(452)
+
+        def blob(x, y, r, n):
+            ring = [[x + r * (1 + .1 * rng.random()) * math.cos(2 * math.pi * i / n),
+                     y + r * (1 + .1 * rng.random()) * math.sin(2 * math.pi * i / n)] for i in range(n)]
+            return [ring + ring[:1]]
+        large = [blob(-66 + 5 * a, -18 + 5 * b, 2, 400) for a in range(4) for b in range(3)]
+        beside = [blob(rng.uniform(-68, -49), rng.uniform(-20, -6), .003, 6) for _ in range(6_000)]
+        # With a cluster of 100,000 the old flags still kept the large ones.
+        cluster = [blob(75 + 5 * rng.random(), 15 + 5 * rng.random(), .003, 6) for _ in range(200_000)]
+        flags, kept = self._tile(tmp_path, large + beside + cluster, 6, rng, 40)
+        assert flags == DROP_SMALLEST
+        assert kept[flags] >= set(range(len(large)))
+        assert not kept[DROP_DENSEST] & set(range(len(large)))      # the old flags lose them all
+
+    def test_a_grid_is_thinned_evenly(self, tmp_path):
+        from hexbuild.vector.pmtiles_chunks import DROP_DENSEST, DROP_SMALLEST
+        grid = [_square(-100 + .1 * i, 5 + .1 * j, .05) for i in range(300) for j in range(200)]
+        flags, kept = self._tile(tmp_path, grid, 4, random.Random(452), 60)
+        assert flags == DROP_DENSEST
+
+        def regions(ids):
+            return {(i // 200 // 20, i % 200 // 20) for i in ids}   # 2-degree blocks
+        assert len(kept[flags]) < len(grid)                         # the limit did apply
+        assert regions(kept[flags]) == regions(range(len(grid)))
+        assert len(regions(kept[DROP_SMALLEST])) < len(regions(range(len(grid)))) / 2
+
+
+def test_layers_without_polygons_drop_the_densest(tmp_path, capfd):
+    """Only the flags reach stdout, which the pod reads into $DROP_FLAGS."""
+    import sys
+    from unittest.mock import patch
+    from hexbuild.cli import main
+    from hexbuild.vector.h3_tiling import setup_duckdb_connection
+    from hexbuild.vector.pmtiles_chunks import DROP_DENSEST
+    parquet = tmp_path / "lines.parquet"
+    setup_duckdb_connection().execute(
+        f"COPY (SELECT CASE WHEN i % 2 = 0 THEN ST_Point(i, 0) ELSE ST_MakeLine(ST_Point(i, 0), ST_Point(i, i)) END"
+        f" AS geometry FROM range(50) t(i)) TO '{parquet}' (FORMAT PARQUET)")
+    with patch.object(sys, "argv", ["hexbuild", "pmtiles-drop-flags", str(parquet)]):
+        main()
+    assert capfd.readouterr().out.strip() == DROP_DENSEST
+
+
+def test_each_pod_chooses_from_what_it_tiles(tmp_path):
+    single = _script(_generate(tmp_path / "s")["parcels-ca-pmtiles.yaml"])
+    assert "DROP_FLAGS=$(hexbuild pmtiles-drop-flags s3://b/parcels/ca.parquet)\n" in single
+    files = _generate(tmp_path / "c", pmtiles_chunks=4)
+    part = _script(files["parcels-ca-pmtiles-parts.yaml"])
+    assert part.index("pmtiles-drop-flags /tmp/$PART.parquet") < part.index("rm /tmp/$PART.parquet")
+    assert "pmtiles-drop-flags /tmp/overview.parquet" in _script(files["parcels-ca-pmtiles-overview.yaml"])
