@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.abspath('..'))
 project = 'hexbuild'
 copyright = '2026, Boettiger Lab'
 author = 'Boettiger Lab'
-release = '0.24.2'
+release = '0.25.0'
 
 # -- General configuration ---------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
