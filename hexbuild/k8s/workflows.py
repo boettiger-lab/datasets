@@ -1503,7 +1503,7 @@ def generate_dataset_workflow(
         print(f"  - {k8s_name}-hex.yaml" + (" (upper bound; the workflow sizes it to the plan)" if planned else ""))
         print(f"  - {k8s_name}-repartition.yaml")
         if repartition_pod_rows:
-            print(f"  - {k8s_name}-repartition-parts.yaml, {k8s_name}-repartition-finish.yaml "
+            print(f"  - {k8s_name}-repartition-parts.yaml, {k8s_name}-repartition-join.yaml, {k8s_name}-repartition-finish.yaml "
                   f"(run only when the hex has more than {repartition_pod_rows:,} rows)")
         print("  - workflow-rbac.yaml (generic, reusable)")
         print("  - configmap.yaml (job configs)")
@@ -3722,14 +3722,15 @@ def _duckdb_memory_limit(memory_str: str, fraction: float = 0.85) -> str:
 
 
 def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_repo, s3_dataset=None, repartition_storage: str = "50Gi", repartition_memory: str = "32Gi", config: ClusterConfig = None, build_shape: Optional[dict] = None, pod_rows: int = 0, max_parallelism: int = 50, parts_config: ClusterConfig = None):
-    """Generate the repartition job, and with *pod_rows* the two that carry on
+    """Generate the repartition job, and with *pod_rows* the three that carry on
     from it when the orchestrator finds the hex too big for one pod (#442).
 
     ``<name>-repartition`` does the whole step as written. The orchestrator
     sets CNG_REPARTITION_POD_ROWS on it, which makes it plan instead when the
     hex has more rows than that; ``-repartition-parts`` then writes the
-    partitions, one index per part of the plan, and ``-repartition-finish``
-    checks them and removes the chunks. The switch is not in the manifest, so
+    partitions, one index per part of the plan, ``-repartition-join`` puts
+    together those too large for one pod, and ``-repartition-finish`` checks
+    them and removes the chunks. The switch is not in the manifest, so
     one applied by hand never stops at a plan that nothing would pick up.
     *parts_config* is the config for the parts' pods, *config* by default.
     """
@@ -3742,6 +3743,9 @@ def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_re
         usage_flags += f" --build-shape {shlex.quote(json.dumps(build_shape, sort_keys=True))}"
     s3_dataset = s3_dataset or dataset_name
     plan_flag = f" --plan {_repartition_plan_url(bucket, s3_dataset)}" if pod_rows else ""
+    # In the manifest, so that one generated before there was a join step keeps
+    # a large partition in one pod, whatever image it runs.
+    divide_flag = " --divide" if pod_rows else ""
     command = (f"hexbuild repartition --chunks-dir s3://{bucket}/{s3_dataset}/chunks "
                f"--output-dir s3://{bucket}/{s3_dataset}/hex "
                f"--source-parquet s3://{bucket}/{s3_dataset}.parquet --cleanup ")
@@ -3764,7 +3768,7 @@ def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_re
                 {"name": "rclone-config", "mountPath": "/root/.config/rclone", "readOnly": True}
             ],
             "command": ["bash", "-c", f"""set -e
-{command}{memory_flag}{plan_flag}{usage_flags}
+{command}{memory_flag}{plan_flag}{divide_flag}{usage_flags}
 """],
             "terminationMessagePolicy": "File",
             "resources": {
@@ -3795,11 +3799,12 @@ def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_re
     }
     manager.save_job_yaml(job_spec, str(output_path / f"{dataset_name}-repartition.yaml"))
 
-    parts_name, finish_name = f"{dataset_name}-repartition-parts", f"{dataset_name}-repartition-finish"
+    parts_name, join_name, finish_name = (
+        f"{dataset_name}-repartition-{step}" for step in ("parts", "join", "finish"))
     if not pod_rows:
         # Files from an earlier generation must not linger: the Armada
         # converter and the ConfigMap take whatever is there.
-        for name in (parts_name, finish_name):
+        for name in (parts_name, join_name, finish_name):
             (output_path / f"{name}.yaml").unlink(missing_ok=True)
         return
 
@@ -3817,6 +3822,23 @@ def _generate_repartition_job(manager, dataset_name, bucket, output_path, git_re
     parts_spec["spec"]["template"]["metadata"]["labels"]["k8s-app"] = parts_name
     parts_spec["spec"]["template"]["spec"]["containers"][0]["name"] = "repartition-task"
     manager.save_job_yaml(parts_spec, str(output_path / f"{parts_name}.yaml"))
+
+    # Copies sorted pieces into one file, in tens of minutes for the largest
+    # partitions, and a preempted pod begins again: default priority, unlike the
+    # parts. A 40M-row test peaked at 4.6 GiB with 4 threads.
+    join_memory = "12Gi"
+    join_size = {"cpu": "4", "memory": join_memory, "ephemeral-storage": repartition_storage}
+    join_spec = _indexed_hex_job_spec(
+        manager, dataset_name,
+        f"set -e\n{command}--memory-limit {_duckdb_memory_limit(join_memory)}{plan_flag}"
+        f" --join ${{JOB_COMPLETION_INDEX}}\n",
+        task["env"], {"requests": dict(join_size), "limits": dict(join_size)},
+        H0_CELL_COUNT, max_parallelism, hex_retries=3, max_failed_indexes=1, config=config,
+        volumes=pod_spec["volumes"], volume_mounts=task["volumeMounts"])
+    join_spec["metadata"]["name"] = join_name
+    join_spec["spec"]["template"]["metadata"]["labels"]["k8s-app"] = join_name
+    join_spec["spec"]["template"]["spec"]["containers"][0]["name"] = "repartition-task"
+    manager.save_job_yaml(join_spec, str(output_path / f"{join_name}.yaml"))
 
     # Reads footers and the hex pods' markers, so it needs little. NRP does not
     # check a pod of 1 cpu and 2Gi against its use.
@@ -4064,7 +4086,7 @@ def _generate_configmap(dataset_name, namespace, output_path, gen_command):
     import yaml
 
     # Read all job YAML files
-    job_files = [f"{dataset_name}-setup-bucket.yaml", f"{dataset_name}-convert.yaml", f"{dataset_name}-plan.yaml", f"{dataset_name}-pmtiles.yaml", f"{dataset_name}-pmtiles-parts.yaml", f"{dataset_name}-pmtiles-overview.yaml", f"{dataset_name}-pmtiles-merge.yaml", f"{dataset_name}-hex.yaml", f"{dataset_name}-repartition.yaml", f"{dataset_name}-repartition-parts.yaml", f"{dataset_name}-repartition-finish.yaml", f"{dataset_name}-rollup.yaml", f"{dataset_name}-checksums.yaml"]
+    job_files = [f"{dataset_name}-setup-bucket.yaml", f"{dataset_name}-convert.yaml", f"{dataset_name}-plan.yaml", f"{dataset_name}-pmtiles.yaml", f"{dataset_name}-pmtiles-parts.yaml", f"{dataset_name}-pmtiles-overview.yaml", f"{dataset_name}-pmtiles-merge.yaml", f"{dataset_name}-hex.yaml", f"{dataset_name}-repartition.yaml", f"{dataset_name}-repartition-parts.yaml", f"{dataset_name}-repartition-join.yaml", f"{dataset_name}-repartition-finish.yaml", f"{dataset_name}-rollup.yaml", f"{dataset_name}-checksums.yaml"]
     data = {}
 
     for job_file in job_files:
@@ -4172,8 +4194,9 @@ def _repartition_steps(dataset_name, namespace, pod_rows: int, max_parallelism: 
 echo "Waiting for repartition to complete..."
 wait_job {name} {namespace} 3600
 """
-    # The pod reports "parts=N" as its termination message, as the hex plan
-    # reports its chunks (#124). 0 means it did everything itself.
+    # The pod reports "parts=N", and "joins=M" when partitions are divided, as
+    # its termination message, as the hex plan reports its chunks (#124). 0 parts
+    # means it did everything itself.
     return f"""kubectl set env --local -f /yamls/{name}.yaml CNG_REPARTITION_POD_ROWS={pod_rows} -o yaml \\
   | kubectl apply -n {namespace} -f -
 
@@ -4193,6 +4216,15 @@ kubectl patch --local -f /yamls/{name}-parts.yaml --type merge \\
   -p "{{\\"spec\\":{{\\"completions\\":$PARTS,\\"parallelism\\":$PAR}}}}" -o yaml \\
   | kubectl apply -n {namespace} -f -
 wait_job {name}-parts {namespace} 172800
+JOINS=$(echo "$MSG" | tr ' ' '\\n' | sed -n 's/^joins=\\([0-9][0-9]*\\)$/\\1/p' | tail -1)
+if [ "${{JOINS:-0}}" -gt 0 ]; then
+PAR=$(( JOINS < {max_parallelism} ? JOINS : {max_parallelism} ))
+echo "Joining $JOINS divided partitions; parallelism $PAR"
+kubectl patch --local -f /yamls/{name}-join.yaml --type merge \\
+  -p "{{\\"spec\\":{{\\"completions\\":$JOINS,\\"parallelism\\":$PAR}}}}" -o yaml \\
+  | kubectl apply -n {namespace} -f -
+wait_job {name}-join {namespace} 172800
+fi
 kubectl apply -f /yamls/{name}-finish.yaml -n {namespace}
 wait_job {name}-finish {namespace} 3600
 fi
@@ -4275,7 +4307,7 @@ wait_job {dataset_name}-pmtiles {namespace} 172800
     repartition_apply = _repartition_steps(dataset_name, namespace, repartition_pod_rows,
                                            max_parallelism)
     repartition_jobs = f"{dataset_name}-repartition" + (
-        f" {dataset_name}-repartition-parts {dataset_name}-repartition-finish"
+        f" {dataset_name}-repartition-parts {dataset_name}-repartition-join {dataset_name}-repartition-finish"
         if repartition_pod_rows else "")
 
     rollup_steps = _rollup_steps(dataset_name, namespace, output_path, 3600)

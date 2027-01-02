@@ -355,13 +355,20 @@ def main():
                                          "--finish")
     repartition_parser.add_argument("--pod-rows", type=int, default=None, metavar="N",
                                     help="With more than N rows in all, write --plan and stop, so that "
-                                         "pods of about N rows each (at least one whole h0 partition) "
-                                         "write the partitions with --part. 0 does everything here "
+                                         "pods of about N rows each (at least one whole h0 partition, "
+                                         "unless --divide) write the partitions with --part. 0 does everything here "
                                          "(default: CNG_REPARTITION_POD_ROWS, which the workflow "
                                          "orchestrator sets, else 0)")
+    repartition_parser.add_argument("--divide", action="store_true",
+                                    help="Divide an h0 partition of more than --pod-rows rows among "
+                                         "pods too. Each such partition then needs --join, after the "
+                                         "parts and before --finish")
     repartition_step = repartition_parser.add_mutually_exclusive_group()
     repartition_step.add_argument("--part", type=int, default=None, metavar="I",
                                   help="Write only the h0 partitions of part I of --plan")
+    repartition_step.add_argument("--join", type=int, default=None, metavar="I",
+                                  help="Put the I-th divided h0 partition of --plan together from the "
+                                       "pieces its parts wrote, and publish it")
     repartition_step.add_argument("--finish", action="store_true",
                                   help="Check that every partition in --plan is published, record the "
                                        "hex pods' use and remove the chunks")
@@ -1127,9 +1134,9 @@ def _dispatch(args):
             return 1
 
     elif args.command == "repartition":
-        from .vector import finish_repartition, repartition_by_h0, repartition_part
-        if (args.finish or args.part is not None) and not args.plan:
-            raise SystemExit("--part and --finish need the --plan they belong to")
+        from .vector import finish_repartition, join_partition, repartition_by_h0, repartition_part
+        if (args.finish or args.part is not None or args.join is not None) and not args.plan:
+            raise SystemExit("--part, --join and --finish need the --plan they belong to")
         if args.pod_rows and not args.plan:
             raise SystemExit("--pod-rows needs a --plan to write")
         shape = json.loads(args.build_shape) if args.build_shape else None
@@ -1140,6 +1147,15 @@ def _dispatch(args):
                 plan_url=args.plan,
                 part=args.part,
                 source_parquet=args.source_parquet,
+                memory_limit=args.memory_limit,
+            )
+            return
+        if args.join is not None:
+            join_partition(
+                chunks_dir=args.chunks_dir,
+                output_dir=args.output_dir,
+                plan_url=args.plan,
+                index=args.join,
                 memory_limit=args.memory_limit,
             )
             return
@@ -1165,6 +1181,7 @@ def _dispatch(args):
             shape=shape,
             plan_url=args.plan,
             pod_rows=args.pod_rows,
+            divide=args.divide,
         )
 
     elif args.command == "k8s":

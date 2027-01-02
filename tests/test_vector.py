@@ -2713,6 +2713,115 @@ class TestRepartitionSortRanges:
             assert self._in_parts(tmpdir, src, chunks, "env", None)[0] == 2
 
     @pytest.mark.timeout(60)
+    @pytest.mark.timeout(120)
+    def test_divided_partitions_come_out_the_same(self, capsys):
+        """A partition over the budget is written in pieces and joined (#442)."""
+        from hexbuild.vector import join_partition
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src, chunks = self._fixture(tmpdir)
+            whole = self._run(tmpdir, src, chunks, "whole")
+            n, plan, reported = self._in_parts(tmpdir, src, chunks, "parts", 200,
+                                               sort_range_rows=50, divide=True)
+            con = duckdb.connect()
+            planned = con.execute(f"SELECT h0, piece, part, sum(n) FROM read_parquet('{plan}')"
+                                  f" GROUP BY ALL ORDER BY h0, piece").fetchall()
+            assert n == len({part for _, _, part, _ in planned}) > 4
+            assert reported == f"parts={n} joins=2\n"
+            assert all(rows <= 200 for _, _, _, rows in planned)
+            assert {h0: len([1 for h, _, _, _ in planned if h == h0]) > 1 for h0 in self.H0S} == {
+                h0: True for h0 in self.H0S}
+
+            out = dict(chunks_dir=chunks, output_dir=f"{tmpdir}/parts", plan_url=plan)
+            for part in range(1, n):
+                repartition_part(part=part, source_parquet=src, **out)
+            first = next(h0 for h0, _, part, _ in planned if part == 0)
+            with pytest.raises(RuntimeError, match="pieces missing or short"):
+                join_partition(index=self.H0S.index(first), **out)
+            repartition_part(part=0, source_parquet=src, **out)
+            assert not os.path.exists(f"{tmpdir}/parts"), "a part published an undivided file"
+
+            # Nothing of a finished part is written twice.
+            capsys.readouterr()
+            repartition_part(part=0, source_parquet=src, **out)
+            assert "published by an earlier attempt" in capsys.readouterr().out
+
+            # The pieces are not read as hex output.
+            assert repartition_by_h0(chunks_dir=chunks, output_dir=f"{tmpdir}/again",
+                                     source_parquet=src, cleanup=False) == 0
+
+            join_partition(index=0, **out)
+            with pytest.raises(RuntimeError, match="1 of 2 planned h0 partitions are missing"):
+                finish_repartition(cleanup=False, **out)
+            for index in (0, 1, 2):
+                join_partition(index=index, **out)
+            said = capsys.readouterr().out
+            assert "was published by an earlier attempt" in said
+            assert "Join 2 is past the plan's 2 divided partitions" in said
+            finish_repartition(cleanup=False, **out)
+            for name in ("parts", "again"):
+                for h0 in self.H0S:
+                    path = f"{tmpdir}/{name}/h0={h0}/data_0.parquet"
+                    assert con.execute(
+                        f"SELECT * FROM read_parquet('{path}')").fetchall() == whole[h0]["rows"]
+
+    @pytest.mark.timeout(60)
+    def test_a_large_partition_beside_small_ones(self):
+        """Only the large one is divided; without `divide` none is."""
+        from hexbuild.vector import join_partition
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src, chunks = self._fixture(tmpdir)
+            whole = self._run(tmpdir, src, chunks, "whole")
+            sizes = {h0: len(whole[h0]["rows"]) for h0 in self.H0S}
+            budget = (min(sizes.values()) + max(sizes.values())) // 2
+            assert min(sizes.values()) < budget < max(sizes.values())
+            _, _, reported = self._in_parts(tmpdir, src, chunks, "x", budget, sort_range_rows=20)
+            assert reported == "parts=2\n"
+            n, plan, reported = self._in_parts(tmpdir, src, chunks, "parts", budget,
+                                               sort_range_rows=20, divide=True)
+            assert reported == f"parts={n} joins=1\n"
+            out = dict(chunks_dir=chunks, output_dir=f"{tmpdir}/parts", plan_url=plan)
+            for part in range(n):
+                repartition_part(part=part, source_parquet=src, **out)
+            join_partition(index=0, **out)
+            finish_repartition(cleanup=False, **out)
+            for h0 in self.H0S:
+                assert duckdb.sql(f"SELECT * FROM read_parquet('{tmpdir}/parts/h0={h0}/data_0.parquet')"
+                                  ).fetchall() == whole[h0]["rows"]
+
+    @pytest.mark.timeout(60)
+    def test_a_plan_from_before_pieces_still_runs(self):
+        """Manifests pull the latest image, which can change during a build."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src, chunks = self._fixture(tmpdir)
+            _, plan, _ = self._in_parts(tmpdir, src, chunks, "parts", 1)
+            old = f"{tmpdir}/old.parquet"
+            duckdb.sql(f"COPY (SELECT * EXCLUDE (piece) FROM read_parquet('{plan}')) TO '{old}' (FORMAT PARQUET)")
+            out = dict(chunks_dir=chunks, output_dir=f"{tmpdir}/parts", plan_url=old)
+            for part in (0, 1):
+                repartition_part(part=part, source_parquet=src, **out)
+            finish_repartition(cleanup=False, **out)
+
+    def test_divide_partition(self):
+        from hexbuild.vector.repartition import divide_partition
+        assert divide_partition([40, 40, 40, 90, 10, 20], 100) == [0, 0, 1, 2, 2, 3]
+        assert divide_partition([40, 250, 40], 100) == [0, 1, 2]     # one feature over the budget
+        assert divide_partition([60, 40], 100) == [0, 0]
+
+    def test_finish_refuses_a_file_from_another_build(self):
+        """An earlier build can have the same number of rows."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            src, chunks = self._fixture(tmpdir)
+            _, plan, _ = self._in_parts(tmpdir, src, chunks, "parts", 1)
+            common = dict(chunks_dir=chunks, output_dir=f"{tmpdir}/parts", plan_url=plan)
+            for part in (0, 1):
+                repartition_part(part=part, source_parquet=src, **common)
+            stale = f"{tmpdir}/parts/h0={self.H0S[0]}/data_0.parquet"
+            duckdb.sql(f"COPY (SELECT * FROM read_parquet('{stale}', hive_partitioning=false))"
+                       f" TO '{tmpdir}/other.parquet' (FORMAT PARQUET)")
+            os.replace(f"{tmpdir}/other.parquet", stale)
+            with pytest.raises(RuntimeError, match="was not written for this plan"):
+                finish_repartition(cleanup=False, **common)
+
     def test_finish_refuses_a_partition_of_the_wrong_size(self):
         """A file left by an earlier build must not pass for this one's."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -2744,7 +2853,7 @@ class TestRepartitionSortRanges:
                 monkeypatch.setattr("sys.argv", base + list(args))
                 assert not cli.main()
 
-            for bad in (["--part", "0"], ["--finish"], ["--pod-rows", "5"]):
+            for bad in (["--part", "0"], ["--join", "0"], ["--finish"], ["--pod-rows", "5"]):
                 with pytest.raises(SystemExit, match="--plan"):
                     run(*bad)
             plan = ["--plan", f"{tmpdir}/plan.parquet"]

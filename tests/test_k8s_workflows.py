@@ -1804,6 +1804,7 @@ class TestStepManifestNamespace:
                 "ns-vector-hex.yaml",
                 "ns-vector-repartition.yaml",
                 "ns-vector-repartition-parts.yaml",   # #442
+                "ns-vector-repartition-join.yaml",
                 "ns-vector-repartition-finish.yaml",
                 "ns-vector-checksums.yaml",  # #340
                 "workflow.yaml",   # the orchestrator, which already had it
@@ -2807,7 +2808,7 @@ class TestHexFanOutSchedulingSafety:
                 env = {e["name"]: e.get("value") for e in c["env"]}
                 assert env.get("CNG_POD_CPU") == c["resources"]["requests"]["cpu"], path.name
                 seen += 1
-            assert seen == (8 if pmtiles_chunks else 6)
+            assert seen == (9 if pmtiles_chunks else 7)
 
     @pytest.mark.timeout(60)
     def test_merge_job_retries_rather_than_discarding_hours_of_hex(self):
@@ -3082,10 +3083,10 @@ class TestRepartitionParts:
         plan = "--plan s3://b/big/ds/_repartition_plan.parquet"
         with tempfile.TemporaryDirectory() as tmpdir:
             self._generate(tmpdir, mocker, max_parallelism=20)
-            first, parts, finish = (self._job(tmpdir, f"repartition{s}")
-                                    for s in ("", "-parts", "-finish"))
+            first, parts, join, finish = (self._job(tmpdir, f"repartition{s}")
+                                          for s in ("", "-parts", "-join", "-finish"))
             configmap = yaml.safe_load((Path(tmpdir) / "configmap.yaml").read_text())
-        for step in ("repartition", "repartition-parts", "repartition-finish"):
+        for step in ("repartition", "repartition-parts", "repartition-join", "repartition-finish"):
             assert f"big-ds-{step}.yaml" in configmap["data"]
 
         # Applied by hand, the first job must do everything, so it must not
@@ -3107,6 +3108,14 @@ class TestRepartitionParts:
         # Short, repeatable units run at opportunistic on NRP (#395).
         assert parts["spec"]["template"]["spec"]["priorityClassName"] == "opportunistic"
         assert "priorityClassName" not in first["spec"]["template"]["spec"]
+
+        # The join starts over when preempted, so it keeps default priority.
+        assert "priorityClassName" not in join["spec"]["template"]["spec"]
+        assert join["spec"]["completionMode"] == "Indexed"
+        j = self._container(join)
+        assert plan in j["command"][-1] and "--join ${JOB_COMPLETION_INDEX}" in j["command"][-1]
+        assert "--divide" in c["command"][-1]
+        assert "--divide" not in str(parts) + str(join) + str(finish)
 
         f = self._container(finish)
         assert plan in f["command"][-1] and "--finish" in f["command"][-1]
@@ -3178,6 +3187,14 @@ class TestRepartitionParts:
             waits = [c for c in calls.splitlines() if c.startswith("wait")]
             assert waits == ["wait big-ds-repartition", "wait big-ds-repartition-parts",
                              "wait big-ds-repartition-finish"]
+
+            (Path(tmpdir) / "calls").unlink()
+            run, calls = self._orchestrate(tmpdir, script, "parts=12 joins=2")
+            assert run.returncode == 0, run.stderr
+            assert '{"spec":{"completions":2,"parallelism":2}}' in calls
+            waits = [c for c in calls.splitlines() if c.startswith("wait")]
+            assert waits == ["wait big-ds-repartition", "wait big-ds-repartition-parts",
+                             "wait big-ds-repartition-join", "wait big-ds-repartition-finish"]
 
             # An older image, or a pod already gone: no report, so no guess.
             (Path(tmpdir) / "calls").unlink()

@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import time
 import uuid
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import duckdb
 from hexbuild.duckdb_memory import memory_bytes, to_duckdb_memory_limit
@@ -28,6 +28,9 @@ from .geoparquet import covering_columns
 # memory limit, so a smaller pod sorts smaller ranges; without a limit, or
 # above 40GiB, it is 50M.
 DEFAULT_SORT_RANGE_ROWS = 50_000_000
+
+# The most part pods to plan: the house limit on a Job's completions.
+MAX_PARTS = 200
 SORT_RANGE_BYTES_PER_ROW = (40 * 2 ** 30) // DEFAULT_SORT_RANGE_ROWS
 
 
@@ -284,29 +287,57 @@ def _plan_ranges(con, chunks_dir: str, chunk_id_col: str, range_rows: int) -> No
         )
 
 
-def _write_partitions(con, chunks_dir: str, output_dir: str, chunks: _Chunks,
-                      partitions: Dict[int, list], range_rows: int,
-                      plan_id: Optional[str] = None) -> None:
-    """Sort, check and publish each h0 partition in *partitions*, one at a time.
+LOCAL_DIR = '/tmp/hex'
 
-    With *plan_id*, each file records the plan it was written for, which is how
-    a restarted part knows it is done (see `_published`)."""
-    chunk_id_col, finest_h, join_sql = chunks.id_col, chunks.finest_h, chunks.join_sql
-    # Create local temporary directory
-    local_dir = '/tmp/hex'
-    os.makedirs(local_dir, exist_ok=True)
 
-    print(f'Writing {len(partitions)} h0 partitions one at a time (bounded memory, '
-          f'at most ~{range_rows:,} rows sorted at once)...')
+def _rclone_path(url: str) -> str:
+    """*url* (s3://bucket/key) as rclone names it."""
+    return f"nrp:{url[len('s3://'):].rstrip('/')}"
 
-    # Determine rclone output path once
-    if output_dir.startswith('s3://'):
-        parts = output_dir.replace('s3://', '').split('/', 1)
-        rclone_output = f'nrp:{parts[0]}/{parts[1].rstrip("/")}' if len(parts) == 2 else f'nrp:{parts[0]}'
+
+def _publish(local_dir: str, dest_dir: str) -> None:
+    """Copy the files in *local_dir* to *dest_dir* (s3:// or local), then
+    remove the local copy."""
+    if dest_dir.startswith('s3://'):
+        subprocess.run(
+            ['rclone', 'copy', local_dir, f'{_rclone_path(dest_dir)}/',
+             '--transfers', '32',
+             '--s3-upload-concurrency', '16',
+             '--s3-chunk-size', '64M'],
+            check=True,
+        )
     else:
-        rclone_output = None
+        shutil.copytree(local_dir, dest_dir, dirs_exist_ok=True)
+    shutil.rmtree(local_dir)
 
-    def ordered(h0, lo, hi):
+
+def _join_files(con, files: List[str], local_file: str, stamp: str) -> None:
+    """Write *files* one after another into *local_file*. They hold disjoint,
+    ascending id ranges, so read back in list order, with insertion order kept,
+    they are the sorted partition."""
+    file_list = ', '.join(f"'{f}'" for f in files)
+    con.execute('SET preserve_insertion_order=true')
+    try:
+        con.execute(
+            f"COPY (SELECT * FROM read_parquet([{file_list}], hive_partitioning=false))"
+            f" TO '{local_file}'"
+            f" (FORMAT PARQUET, COMPRESSION ZSTD{stamp})"
+        )
+    finally:
+        con.execute('SET preserve_insertion_order=false')
+
+
+def _count(con, path: str) -> int:
+    return con.execute(f"SELECT count(*) FROM read_parquet('{path}')").fetchone()[0]
+
+
+def _write_sorted(con, chunks: "_Chunks", chunks_dir: str, h0: int, ranges: list,
+                  local_file: str, stamp: str) -> int:
+    """Join and sort *ranges* of partition *h0* into *local_file*, check its
+    rows, and return them."""
+    chunk_id_col = chunks.id_col
+
+    def ordered(lo, hi):
         # ORDER BY the row id within each h0 partition (issue #103) so parquet
         # row-group zonemaps can prune by feature identity: a plain
         # `WHERE _cng_fid IN (...)` then skips the partitions/row-groups whose
@@ -317,87 +348,120 @@ def _write_partitions(con, chunks_dir: str, output_dir: str, chunks: _Chunks,
         # Wrap in a subquery so ORDER BY references the unambiguous output
         # column (the join exposes the id on both sides).
         lo, hi = _sql_literal(lo), _sql_literal(hi)
-        return (f"SELECT * FROM ({join_sql.format(h0=h0, lo=lo, hi=hi)})"
-                f" ORDER BY \"{chunk_id_col}\", \"{finest_h}\"")
+        return (f"SELECT * FROM ({chunks.join_sql.format(h0=h0, lo=lo, hi=hi)})"
+                f" ORDER BY \"{chunk_id_col}\", \"{chunks.finest_h}\"")
 
+    expected = sum(n for _, _, n in ranges)
+    if len(ranges) == 1:
+        (lo, hi, _), = ranges
+        con.execute(
+            f"COPY ({ordered(lo, hi)}) TO '{local_file}'"
+            f" (FORMAT PARQUET, COMPRESSION ZSTD{stamp})"
+        )
+    else:
+        print(f'  h0={h0}: {expected:,} rows, sorted in {len(ranges)} id ranges')
+        # No '=' in this path: DuckDB would read it as a hive key and add
+        # a column to the partition.
+        sorted_dir = os.path.join(LOCAL_DIR, f'_ranges_{h0}')
+        os.makedirs(sorted_dir, exist_ok=True)
+        range_files = []
+        for i, (lo, hi, _) in enumerate(ranges):
+            range_file = os.path.join(sorted_dir, f'range_{i:05d}.parquet')
+            con.execute(f"COPY ({ordered(lo, hi)}) TO '{range_file}'"
+                        f" (FORMAT PARQUET, COMPRESSION ZSTD)")
+            range_files.append(range_file)
+        _join_files(con, range_files, local_file, stamp)
+        shutil.rmtree(sorted_dir)
+
+    # Every row the plan counted is in the file, before anything is
+    # uploaded: a join that dropped rows would otherwise publish a short
+    # partition with a clean exit.
+    written = _count(con, local_file)
+    if written != expected:
+        raise RuntimeError(
+            f"h0={h0}: wrote {written:,} rows, but the chunks hold {expected:,}. "
+            f"More rows means '{chunk_id_col}' is not unique in the source "
+            f"parquet; fewer means chunk ids are missing from it. Chunks "
+            f"left in place at '{chunks_dir}'.")
+    return written
+
+
+def _write_partitions(con, chunks_dir: str, output_dir: str, chunks: _Chunks,
+                      partitions: Dict[int, list], range_rows: int,
+                      plan_id: Optional[str] = None) -> None:
+    """Sort, check and publish each h0 partition in *partitions*, one at a time.
+
+    With *plan_id*, each file records the plan it was written for, which is how
+    a restarted part knows it is done (see `_published`)."""
+    print(f'Writing {len(partitions)} h0 partitions one at a time (bounded memory, '
+          f'at most ~{range_rows:,} rows sorted at once)...')
     for h0, ranges in partitions.items():
         started = time.monotonic()
         stamp = kv_metadata_sql({PLAN_KEY: plan_id} if plan_id else None)
-        local_partition = os.path.join(local_dir, f'h0={h0}')
+        local_partition = os.path.join(LOCAL_DIR, f'h0={h0}')
         os.makedirs(local_partition, exist_ok=True)
-        local_file = os.path.join(local_partition, 'data_0.parquet')
-        expected = sum(n for _, _, n in ranges)
-
-        if len(ranges) == 1:
-            (lo, hi, _), = ranges
-            con.execute(
-                f"COPY ({ordered(h0, lo, hi)}) TO '{local_file}'"
-                f" (FORMAT PARQUET, COMPRESSION ZSTD{stamp})"
-            )
-        else:
-            print(f'  h0={h0}: {expected:,} rows, sorted in {len(ranges)} id ranges')
-            # No '=' in this path: DuckDB would read it as a hive key and add
-            # a column to the partition.
-            sorted_dir = os.path.join(local_dir, f'_ranges_{h0}')
-            os.makedirs(sorted_dir, exist_ok=True)
-            range_files = []
-            for i, (lo, hi, _) in enumerate(ranges):
-                range_file = os.path.join(sorted_dir, f'range_{i:05d}.parquet')
-                con.execute(f"COPY ({ordered(h0, lo, hi)}) TO '{range_file}'"
-                            f" (FORMAT PARQUET, COMPRESSION ZSTD)")
-                range_files.append(range_file)
-            # Ranges are disjoint and ascending in id, so reading them back in
-            # list order, with insertion order kept, is the sorted partition.
-            file_list = ', '.join(f"'{f}'" for f in range_files)
-            con.execute('SET preserve_insertion_order=true')
-            try:
-                con.execute(
-                    f"COPY (SELECT * FROM read_parquet([{file_list}], hive_partitioning=false))"
-                    f" TO '{local_file}'"
-                    f" (FORMAT PARQUET, COMPRESSION ZSTD{stamp})"
-                )
-            finally:
-                con.execute('SET preserve_insertion_order=false')
-            shutil.rmtree(sorted_dir)
-
-        # Every row the plan counted is in the file, before anything is
-        # uploaded: a join that dropped rows would otherwise publish a short
-        # partition with a clean exit.
-        written = con.execute(
-            f"SELECT count(*) FROM read_parquet('{local_file}')").fetchone()[0]
-        if written != expected:
-            raise RuntimeError(
-                f"h0={h0}: wrote {written:,} rows, but the chunks hold {expected:,}. "
-                f"More rows means '{chunk_id_col}' is not unique in the source "
-                f"parquet; fewer means chunk ids are missing from it. Chunks "
-                f"left in place at '{chunks_dir}'.")
-
-        if rclone_output:
-            subprocess.run(
-                ['rclone', 'copy', local_partition, f'{rclone_output}/h0={h0}/',
-                 '--transfers', '32',
-                 '--s3-upload-concurrency', '16',
-                 '--s3-chunk-size', '64M'],
-                check=True,
-            )
-        else:
-            dest = os.path.join(output_dir.rstrip('/'), f'h0={h0}')
-            shutil.copytree(local_partition, dest, dirs_exist_ok=True)
-
-        shutil.rmtree(local_partition)
+        written = _write_sorted(con, chunks, chunks_dir, h0, ranges,
+                                os.path.join(local_partition, 'data_0.parquet'), stamp)
+        _publish(local_partition, f"{output_dir.rstrip('/')}/h0={h0}")
         print(f'  h0={h0} done: {written:,} rows in {time.monotonic() - started:,.0f} s')
 
     print('Cleaning up local directory...')
-    shutil.rmtree(local_dir, ignore_errors=True)
+    shutil.rmtree(LOCAL_DIR, ignore_errors=True)
 
 
 def _partitions(con, relation: str, where: str = "true") -> Dict[int, list]:
-    """{h0: [(lo, hi, rows), ...] in id order} from a planned ranges table."""
+    """{h0: [(lo, hi, rows), ...] in id order} of the h0 partitions planned
+    whole, from a planned ranges table."""
     partitions = {}
     for h0, lo, hi, n in con.execute(
             f"SELECT h0, lo, hi, n FROM {relation} WHERE {where} ORDER BY h0, rid").fetchall():
         partitions.setdefault(h0, []).append((lo, hi, n))
     return partitions
+
+
+# A partition over the pod budget is written in pieces, each of whole id ranges,
+# which the join step puts together (#442). Plans number the pieces of a
+# partition from 0; a partition written whole has this piece number.
+WHOLE = -1
+
+
+def _plan_relation(con, plan_url: str) -> str:
+    """The plan as SQL. One from before partitions were divided has no piece
+    column: every partition in it is whole."""
+    plan = f"read_parquet('{plan_url}')"
+    columns = [c[0] for c in con.execute(f"DESCRIBE SELECT * FROM {plan}").fetchall()]
+    return plan if "piece" in columns else f"(SELECT *, {WHOLE} AS piece FROM {plan})"
+
+
+def _pieces(con, relation: str, where: str = "true") -> Dict[Tuple[int, int], list]:
+    """{(h0, piece): [(lo, hi, rows), ...] in id order} of the divided partitions."""
+    pieces = {}
+    for h0, piece, lo, hi, n in con.execute(
+            f"SELECT h0, piece, lo, hi, n FROM {relation} WHERE {where}"
+            f" AND piece <> {WHOLE} ORDER BY h0, rid").fetchall():
+        pieces.setdefault((h0, piece), []).append((lo, hi, n))
+    return pieces
+
+
+def _piece_url(chunks_dir: str, plan_id: str, h0: int, piece: int) -> str:
+    """Where a piece waits for the join: under the chunks, which are removed
+    only once every partition is published, and below the level that is read as
+    hex output. The plan id keeps pieces of another plan out."""
+    return f"{chunks_dir.rstrip('/')}/_repartition/{plan_id}/{h0}/piece_{piece:05d}.parquet"
+
+
+def divide_partition(ranges: List[int], pod_rows: int) -> List[int]:
+    """The piece each of a partition's id *ranges* (their rows, in order) goes
+    to, so that a piece has at most *pod_rows* rows (#442). A range is never
+    divided: it ends between two features, and one feature of 90M rows sorts
+    within a pod's memory."""
+    pieces, piece, filled = [], 0, 0
+    for n in ranges:
+        if filled and filled + n > pod_rows:
+            piece, filled = piece + 1, 0
+        pieces.append(piece)
+        filled += n
+    return pieces
 
 
 # The key that ties a published partition to the plan it was written for.
@@ -435,11 +499,12 @@ def _published(con, output_dir: str, partitions: Dict[int, list],
             == sum(n for _, _, n in ranges)]
 
 
-def pack_partitions(rows: Dict[int, int], pod_rows: int) -> List[List[int]]:
-    """Group h0 partitions into pods of at most *pod_rows* rows (#442).
+def pack_partitions(rows: Dict[Any, int], pod_rows: int) -> List[list]:
+    """Group h0 partitions, or pieces of them, into pods of at most *pod_rows*
+    rows (#442).
 
-    A partition is never divided, so one larger than *pod_rows* gets a pod to
-    itself. Smaller ones share, first fit from the largest down: a pod per cell
+    None is divided here, so one larger than *pod_rows* gets a pod to itself.
+    Smaller ones share, first fit from the largest down: a pod per cell
     would cost more in scheduling than a cell of a few thousand rows takes.
     """
     pods, room = [], []
@@ -455,27 +520,51 @@ def pack_partitions(rows: Dict[int, int], pod_rows: int) -> List[List[int]]:
     return pods
 
 
-def _write_plan(con, pods: List[List[int]], plan_url: str) -> None:
-    """Write ``_ranges`` with the pod each partition belongs to, as parquet, so
+def _plan_pods(con, partitions: Dict[int, list], pod_rows: int, divide: bool) -> Tuple[int, int]:
+    """Assign every range in ``_ranges`` to a pod, in the table ``_pods`` (h0,
+    rid, piece, part). Returns (pods, partitions that are divided)."""
+    rids = {}
+    for h0, rid in con.execute("SELECT h0, rid FROM _ranges ORDER BY h0, rid").fetchall():
+        rids.setdefault(h0, []).append(rid)
+    units, piece_of, divided = {}, [], 0
+    for h0, ranges in partitions.items():
+        rows = [n for _, _, n in ranges]
+        pieces = divide_partition(rows, pod_rows) if divide else [0]
+        if pieces[-1] == 0:
+            pieces = [WHOLE] * len(rows)
+        else:
+            divided += 1
+        for rid, piece, n in zip(rids[h0], pieces, rows):
+            units[h0, piece] = units.get((h0, piece), 0) + n
+            piece_of.append((h0, rid, piece))
+    pods = pack_partitions(units, pod_rows)
+    part_of = {unit: i for i, pod in enumerate(pods) for unit in pod}
+    con.execute("CREATE OR REPLACE TEMP TABLE _pods (h0 UBIGINT, rid BIGINT, piece INTEGER, part INTEGER)")
+    con.executemany("INSERT INTO _pods VALUES (?, ?, ?, ?)",
+                    [(h0, rid, piece, part_of[h0, piece]) for h0, rid, piece in piece_of])
+    return len(pods), divided
+
+
+def _write_plan(con, plan_url: str) -> None:
+    """Write ``_ranges`` with the pod and piece each belongs to, as parquet, so
     the id bounds keep the type of the id column."""
     if not plan_url.startswith("s3://"):
         os.makedirs(os.path.dirname(plan_url) or ".", exist_ok=True)
-    con.execute("CREATE OR REPLACE TEMP TABLE _pods (h0 UBIGINT, part INTEGER)")
-    con.executemany("INSERT INTO _pods VALUES (?, ?)",
-                    [(h0, i) for i, pod in enumerate(pods) for h0 in pod])
-    con.execute(f"COPY (SELECT p.part, r.* FROM _ranges r JOIN _pods p ON r.h0 = p.h0"
-                f" ORDER BY part, h0, rid) TO '{plan_url}'"
+    con.execute(f"COPY (SELECT p.part, p.piece, r.* FROM _ranges r"
+                f" JOIN _pods p ON r.h0 = p.h0 AND r.rid = p.rid"
+                f" ORDER BY part, h0, r.rid) TO '{plan_url}'"
                 f" (FORMAT PARQUET, KV_METADATA {{{PLAN_KEY}: '{uuid.uuid4().hex}'}})")
 
 
-def _report_parts(parts: int, termination_log: Optional[str]) -> None:
-    """Tell the workflow how many part pods to run: 0 when none are needed.
+def _report_parts(parts: int, termination_log: Optional[str], joins: int = 0) -> None:
+    """Tell the workflow how many part pods to run, 0 when none are needed, and
+    how many partitions the join step then puts together.
     Written last, so it never reports work that is not done or a plan that
     does not exist."""
     if termination_log and os.path.exists(termination_log):
         try:
             with open(termination_log, "w") as f:
-                f.write(f"parts={parts}\n")
+                f.write(f"parts={parts}" + (f" joins={joins}" if joins else "") + "\n")
         except OSError:
             pass
 
@@ -492,6 +581,7 @@ def repartition_by_h0(
     plan_url: str = None,
     pod_rows: int = None,
     termination_log: Optional[str] = TERMINATION_LOG,
+    divide: bool = False,
 ) -> int:
     """
     Repartition chunks by h0 for efficient spatial querying.
@@ -525,6 +615,10 @@ def repartition_by_h0(
             sets; without it, as when the manifest is applied by hand or
             submitted to Armada, everything is done here.
         termination_log: Where the number of parts is reported to Kubernetes.
+        divide: Divide an h0 partition of more than *pod_rows* rows among
+            pods as well, for `join_partition` to put together (#442). Only
+            for a caller that runs the join: without it such a partition has
+            a pod to itself.
 
     Returns:
         The number of parts planned, or 0 when everything was done here.
@@ -548,16 +642,21 @@ def repartition_by_h0(
         raise ValueError(f"pod_rows must not be negative, got {pod_rows}")
     if plan_url and pod_rows:
         rows = {h0: sum(n for _, _, n in ranges) for h0, ranges in partitions.items()}
-        pods = pack_partitions(rows, pod_rows)
-        if len(pods) > 1:
-            _write_plan(con, pods, plan_url)
-            print(f"Planned {len(rows)} h0 partitions, {sum(rows.values()):,} rows, as "
-                  f"{len(pods)} parts of at most ~{pod_rows:,} rows (largest partition: "
-                  f"{max(rows.values()):,} rows): {plan_url}")
-            print("No hex is written yet. The part pods write the partitions, then the "
-                  "finish step checks them and removes the chunks.")
-            _report_parts(len(pods), termination_log)
-            return len(pods)
+        total = sum(rows.values())
+        # Two pods at least half full for every budget's worth of rows is the
+        # most packing leaves, so this keeps the Job within its completions.
+        budget = max(pod_rows, math.ceil(2 * total / MAX_PARTS)) if divide else pod_rows
+        parts, joins = _plan_pods(con, partitions, budget, divide)
+        if parts > 1:
+            _write_plan(con, plan_url)
+            print(f"Planned {len(rows)} h0 partitions, {total:,} rows, as "
+                  f"{parts} parts of at most ~{budget:,} rows (largest partition: "
+                  f"{max(rows.values()):,} rows; {joins} divided): {plan_url}")
+            print("No hex is written yet. The part pods write the partitions, "
+                  + ("the join step puts the divided ones together, " if joins else "")
+                  + "then the finish step checks them and removes the chunks.")
+            _report_parts(parts, termination_log, joins)
+            return parts
 
     _write_partitions(con, chunks_dir, output_dir, chunks, partitions, range_rows)
     _finish(con, chunks_dir, output_dir, cleanup, usage_out, shape)
@@ -581,24 +680,107 @@ def repartition_part(
     skipped, so a preempted pod repeats at most the one it was writing.
     """
     con, _ = _connect(memory_limit)
-    plan = f"read_parquet('{plan_url}')"
-    partitions = _partitions(con, plan, f"part = {int(part)}")
-    if not partitions:
+    plan = _plan_relation(con, plan_url)
+    mine = f"part = {int(part)}"
+    partitions = _partitions(con, plan, f"{mine} AND piece = {WHOLE}")
+    pieces = _pieces(con, plan, mine)
+    planned = len(partitions) + len(pieces)
+    if not planned:
         parts = con.execute(f"SELECT max(part) + 1 FROM {plan}").fetchone()[0]
         print(f"Part {part} is past the plan's {parts} parts: nothing to do.")
         return
     plan_id = _plan_id(con, plan_url)
     done = _published(con, output_dir, partitions, plan_id)
-    if done:
-        print(f"Part {part}: {len(done)} of {len(partitions)} h0 partitions were published "
-              f"by an earlier attempt, skipping them: {done}")
+    done_pieces = _pieces_done(con, chunks_dir, plan_id, pieces)
+    if done or done_pieces:
+        print(f"Part {part}: {len(done) + len(done_pieces)} of {planned} h0 partitions were published "
+              f"by an earlier attempt, skipping them: "
+              f"{done + [f'{h0} piece {piece}' for h0, piece in done_pieces]}")
         partitions = {h0: ranges for h0, ranges in partitions.items() if h0 not in done}
-        if not partitions:
+        pieces = {unit: ranges for unit, ranges in pieces.items() if unit not in done_pieces}
+        if not partitions and not pieces:
             return
     chunks = _describe_chunks(con, chunks_dir, source_parquet)
-    largest = max(n for ranges in partitions.values() for _, _, n in ranges)
     print(f"Part {part}:")
-    _write_partitions(con, chunks_dir, output_dir, chunks, partitions, largest, plan_id)
+    for (h0, piece), ranges in pieces.items():
+        started = time.monotonic()
+        url = _piece_url(chunks_dir, plan_id, h0, piece)
+        # No '=' in this path, as for the ranges: the join reads the file back.
+        local = os.path.join(LOCAL_DIR, f"_piece_{h0}")
+        os.makedirs(local, exist_ok=True)
+        written = _write_sorted(con, chunks, chunks_dir, h0, ranges,
+                                os.path.join(local, os.path.basename(url)), "")
+        _publish(local, os.path.dirname(url))
+        print(f"  h0={h0} piece {piece} done: {written:,} rows in {time.monotonic() - started:,.0f} s")
+    if partitions:
+        largest = max(n for ranges in partitions.values() for _, _, n in ranges)
+        _write_partitions(con, chunks_dir, output_dir, chunks, partitions, largest, plan_id)
+
+
+def _pieces_done(con, chunks_dir: str, plan_id: str,
+                 pieces: Dict[Tuple[int, int], list]) -> List[Tuple[int, int]]:
+    """The units of *pieces* already written, all rows present. Their paths hold
+    the plan id, so they cannot be from another build."""
+    if not pieces:
+        return []
+    # With a wildcard: DuckDB returns an s3:// path without one as it is,
+    # whether or not the file exists.
+    pattern = f"{chunks_dir.rstrip('/')}/_repartition/{plan_id}/*/piece_*.parquet"
+    files = {path for (path,) in con.execute(f"SELECT file FROM glob('{pattern}')").fetchall()}
+    done = []
+    for unit, ranges in pieces.items():
+        url = _piece_url(chunks_dir, plan_id, *unit)
+        if url in files and _count(con, url) == sum(n for _, _, n in ranges):
+            done.append(unit)
+    return done
+
+
+def join_partition(
+    chunks_dir: str,
+    output_dir: str,
+    plan_url: str,
+    index: int,
+    memory_limit: str = None,
+) -> None:
+    """Put one divided h0 partition together from its pieces and publish it (#442).
+
+    *index* counts the plan's divided partitions in h0 order; one past the end
+    does nothing. The pieces are sorted and disjoint, so nothing is sorted
+    again, and the file is the one a single pod would have written.
+    """
+    con, _ = _connect(memory_limit)
+    divided = {}
+    for (h0, piece), ranges in _pieces(con, _plan_relation(con, plan_url)).items():
+        divided.setdefault(h0, []).append((piece, ranges))
+    if index >= len(divided):
+        print(f"Join {index} is past the plan's {len(divided)} divided partitions: nothing to do.")
+        return
+    h0 = sorted(divided)[index]
+    ranges = [r for _, piece_ranges in divided[h0] for r in piece_ranges]
+    plan_id = _plan_id(con, plan_url)
+    if _published(con, output_dir, {h0: ranges}, plan_id):
+        print(f"h0={h0} was published by an earlier attempt: nothing to do.")
+        return
+
+    started = time.monotonic()
+    units = {(h0, piece): piece_ranges for piece, piece_ranges in divided[h0]}
+    missing = sorted(set(units) - set(_pieces_done(con, chunks_dir, plan_id, units)))
+    if missing:
+        raise RuntimeError(
+            f"h0={h0}: {len(missing)} of {len(units)} pieces missing or short, the first at "
+            f"'{_piece_url(chunks_dir, plan_id, *missing[0])}'. Run the parts again; they "
+            f"skip what is done.")
+    files = [_piece_url(chunks_dir, plan_id, *unit) for unit in units]
+    local_partition = os.path.join(LOCAL_DIR, f'h0={h0}')
+    os.makedirs(local_partition, exist_ok=True)
+    local_file = os.path.join(local_partition, 'data_0.parquet')
+    _join_files(con, files, local_file, kv_metadata_sql({PLAN_KEY: plan_id}))
+    expected, written = sum(n for _, _, n in ranges), _count(con, local_file)
+    if written != expected:
+        raise RuntimeError(f"h0={h0}: joined {written:,} rows, but the plan has {expected:,}.")
+    _publish(local_partition, f"{output_dir.rstrip('/')}/h0={h0}")
+    print(f"h0={h0} done: {written:,} rows from {len(files)} pieces in "
+          f"{time.monotonic() - started:,.0f} s")
 
 
 def finish_repartition(
@@ -619,12 +801,13 @@ def finish_repartition(
     con, _ = _connect(memory_limit)
     expected = dict(con.execute(
         f"SELECT h0::UBIGINT, sum(n)::BIGINT FROM read_parquet('{plan_url}') GROUP BY h0").fetchall())
+    plan_id = _plan_id(con, plan_url)
     published = _published_files(con, output_dir)
     missing = sorted(set(expected) - set(published))
     if missing:
         raise RuntimeError(
             f"{len(missing)} of {len(expected)} planned h0 partitions are missing from "
-            f"'{output_dir}': {missing[:10]}. Re-run their parts. Chunks left in place "
+            f"'{output_dir}': {missing[:10]}. Re-run their parts, and the join if they are divided. Chunks left in place "
             f"at '{chunks_dir}'.")
     for h0, n in sorted(expected.items()):
         written = con.execute(
@@ -634,6 +817,12 @@ def finish_repartition(
                 f"h0={h0}: '{published[h0]}' has {written:,} rows, but the plan has "
                 f"{n:,}. It may be left from an earlier build. Re-run its part. Chunks "
                 f"left in place at '{chunks_dir}'.")
+        # The same number of rows is not proof: a rebuild often has it.
+        if plan_id and _plan_id(con, published[h0]) != plan_id:
+            raise RuntimeError(
+                f"h0={h0}: '{published[h0]}' was not written for this plan, so it is "
+                f"left from an earlier build. Re-run its part, and the join if it is "
+                f"divided. Chunks left in place at '{chunks_dir}'.")
     print(f"All {len(expected)} planned h0 partitions are published, "
           f"{sum(expected.values()):,} rows")
     _finish(con, chunks_dir, output_dir, cleanup, usage_out, shape)
