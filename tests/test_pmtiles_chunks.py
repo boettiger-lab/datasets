@@ -269,7 +269,7 @@ class TestChunkedWorkflow:
         assert "wet-nwi-pmtiles.yaml" in files
         assert not any("pmtiles-parts" in name for name in files)
 
-    def test_three_jobs_replace_the_single_pod(self, tmp_path):
+    def test_four_jobs_replace_the_single_pod(self, tmp_path):
         files = _generate(tmp_path, pmtiles_chunks=60, max_parallelism=50)
         assert "wet-nwi-pmtiles.yaml" not in files
         parts = files["wet-nwi-pmtiles-parts.yaml"]
@@ -279,6 +279,7 @@ class TestChunkedWorkflow:
         assert "--chunks 60 --index $JOB_COMPLETION_INDEX" in _script(parts)
         assert "wet-nwi-pmtiles-overview.yaml" in files
         assert "wet-nwi-pmtiles-merge.yaml" in files
+        assert "wet-nwi-pmtiles-finish.yaml" in files
 
     def test_parts_build_high_zooms_and_overview_the_rest(self, tmp_path):
         files = _generate(tmp_path, pmtiles_chunks=8, h3_resolution=10)
@@ -305,11 +306,33 @@ class TestChunkedWorkflow:
 
     def test_merge_keeps_oversized_tiles_and_reports_them(self, tmp_path):
         """Without -pk, tile-join drops a merged tile over 500 KB and exits 0 (#83)."""
-        merge = _script(_generate(tmp_path, pmtiles_chunks=4)["wet-nwi-pmtiles-merge.yaml"])
+        files = _generate(tmp_path, pmtiles_chunks=4)
+        merge = _script(files["wet-nwi-pmtiles-merge.yaml"])
         join = next(ln for ln in merge.splitlines() if ln.startswith("tile-join "))
         assert " -pk " in join
-        assert merge.index("tile-join ") < merge.index("hexbuild pmtiles-check")
-        assert merge.index("pmtiles-check") < merge.index("rclone purge")
+        finish = _script(files["wet-nwi-pmtiles-finish.yaml"])
+        assert finish.index("hexbuild pmtiles-pack") < finish.index("hexbuild pmtiles-check")
+        assert finish.index("pmtiles-check") < finish.index("rclone purge")
+
+    def test_the_archive_is_written_by_a_small_pod(self, tmp_path):
+        """That step runs on one thread that waits for the disk. In the merge pod
+        it left the cpu request idle, which NRP counts as a violation (#457)."""
+        files = _generate(tmp_path, pmtiles_chunks=4, pmtiles_memory="16Gi")
+        merge, finish = (files[f"wet-nwi-pmtiles-{s}.yaml"] for s in ("merge", "finish"))
+        assert "-o /tmp/merged.mbtiles" in _script(merge)
+        assert "purge" not in _script(merge)        # a finish that fails can start again
+        kept = "nrp:b/wet/nwi/pmtiles-parts/merged.mbtiles"
+        assert f"rclone copyto /tmp/merged.mbtiles {kept}" in _script(merge)
+        assert f"rclone copyto {kept} /tmp/merged.mbtiles" in _script(finish)
+        spec = finish["spec"]["template"]["spec"]["containers"][0]
+        assert spec["resources"]["requests"]["cpu"] == "1"
+        assert spec["resources"]["requests"]["memory"] == "2Gi"
+        assert {"name": "CNG_POD_CPU", "value": "1"} in spec["env"]
+        # The feature check reads the GeoParquet too, so it gets the memory asked for.
+        files = _generate(tmp_path, pmtiles_chunks=4, pmtiles_memory="16Gi",
+                          pmtiles_feature_check="report")
+        spec = files["wet-nwi-pmtiles-finish.yaml"]["spec"]["template"]["spec"]["containers"][0]
+        assert spec["resources"]["requests"]["memory"] == "16Gi"
 
     def test_merge_refuses_a_missing_part(self, tmp_path):
         merge = _script(_generate(tmp_path, pmtiles_chunks=4)["wet-nwi-pmtiles-merge.yaml"])
@@ -324,10 +347,10 @@ class TestChunkedWorkflow:
 
     def test_outputs_land_where_the_single_pod_puts_them(self, tmp_path):
         files = _generate(tmp_path, pmtiles_chunks=4)
-        merge = _script(files["wet-nwi-pmtiles-merge.yaml"])
+        merge = _script(files["wet-nwi-pmtiles-finish.yaml"])
         assert "rclone copy /tmp/$DATASET.pmtiles nrp:b/wet/" in merge
         env = {e["name"]: e.get("value") for e in
-               files["wet-nwi-pmtiles-merge.yaml"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+               files["wet-nwi-pmtiles-finish.yaml"]["spec"]["template"]["spec"]["containers"][0]["env"]}
         assert env["DATASET"] == "nwi"
         assert "nrp:b/wet/nwi/pmtiles-parts" in _script(files["wet-nwi-pmtiles-parts.yaml"])
 
@@ -340,18 +363,19 @@ class TestChunkedWorkflow:
         merge = script.index("-pmtiles-merge.yaml")
         assert script.index("wait_job wet-nwi-pmtiles-parts") < merge
         assert script.index("wait_job wet-nwi-pmtiles-overview") < merge
-        assert "wait_job wet-nwi-pmtiles-merge" in script
+        assert script.index("wait_job wet-nwi-pmtiles-merge ") < script.index("-pmtiles-finish.yaml")
+        assert "wait_job wet-nwi-pmtiles-finish " in script
         assert "may still be running in the background" not in script
 
     def test_configmap_carries_the_chunked_jobs(self, tmp_path):
         data = _generate(tmp_path, pmtiles_chunks=4)["configmap.yaml"]["data"]
-        for suffix in ("parts", "overview", "merge"):
+        for suffix in ("parts", "overview", "merge", "finish"):
             assert f"wet-nwi-pmtiles-{suffix}.yaml" in data
         assert "wet-nwi-pmtiles.yaml" not in data
 
     def test_pods_stay_within_the_house_limits(self, tmp_path):
         files = _generate(tmp_path, pmtiles_chunks=200, max_parallelism=50)
-        for suffix in ("parts", "overview", "merge"):
+        for suffix in ("parts", "overview", "merge", "finish"):
             job = files[f"wet-nwi-pmtiles-{suffix}.yaml"]
             res = job["spec"]["template"]["spec"]["containers"][0]["resources"]
             assert res["requests"]["ephemeral-storage"] == "50Gi"

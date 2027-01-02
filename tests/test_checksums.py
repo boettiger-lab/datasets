@@ -243,7 +243,7 @@ class TestWorkflowStep:
                                       bucket="b", output_dir=tmpdir, h3_resolution=8,
                                       pmtiles_chunks=4)
             script = _script(tmpdir)
-        assert script.index("wait_job nwi-pmtiles-merge ") < script.index("-f /yamls/nwi-checksums.yaml")
+        assert script.index("wait_job nwi-pmtiles-finish ") < script.index("-f /yamls/nwi-checksums.yaml")
 
     @pytest.mark.timeout(10)
     def test_raster_lists_the_cogs_it_wrote_per_year(self, monkeypatch):

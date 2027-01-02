@@ -2808,7 +2808,7 @@ class TestHexFanOutSchedulingSafety:
                 env = {e["name"]: e.get("value") for e in c["env"]}
                 assert env.get("CNG_POD_CPU") == c["resources"]["requests"]["cpu"], path.name
                 seen += 1
-            assert seen == (9 if pmtiles_chunks else 7)
+            assert seen == (10 if pmtiles_chunks else 7)
 
     @pytest.mark.timeout(60)
     def test_merge_job_retries_rather_than_discarding_hours_of_hex(self):

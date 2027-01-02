@@ -195,7 +195,7 @@ class TestWorkflow:
     def test_enforced_by_default_for_a_lossless_chunked_build(self, tmp_path):
         _generate(tmp_path, pmtiles_chunks=4, pmtiles_min_zoom=13, pmtiles_max_zoom=16,
                   pmtiles_no_drop=True)
-        merge = _script(tmp_path / "parcels-ca-pmtiles-merge.yaml")
+        merge = _script(tmp_path / "parcels-ca-pmtiles-finish.yaml")
         line = next(ln for ln in merge.splitlines() if ln.startswith("hexbuild pmtiles-features"))
         assert "--parquet s3://b/parcels/ca.parquet" in line
         assert "--zoom 13 --zoom 16 --enforce-zoom 16" in line

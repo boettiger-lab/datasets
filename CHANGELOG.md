@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Writing a chunked build's `.pmtiles` no longer leaves four cpus idle** (#457). The merge pod ran `tile-join` on every core, then wrote the archive on one thread that mostly waited for the disk. In one large layer that used 22% of a 3-cpu request, close to NRP's minimum of 20%, and the default request is 4. `<name>-pmtiles-merge` now stops at an `.mbtiles`, and the new `<name>-pmtiles-finish` Job writes the `.pmtiles` from it, checks it and publishes it, in a pod of 1 cpu. A restart repeats only its own step. The new command is `hexbuild pmtiles-pack`; the tiles are copied as they are. The orchestrator also waits up to 48 hours for the merge, as for the parts, where it gave up after 4. `tile-join` now runs one thread per requested cpu, not one per core of the node.
+
 ## [0.25.0] - 2027-01-02
 
 ### Changed

@@ -60,17 +60,20 @@ A target ending in `/` is a prefix. A named object that is missing fails the com
 
 ### Large vector datasets: chunked PMTiles
 
-The PMTiles step runs in one pod by default. It writes the whole dataset as GeoJSONSeq to local disk and tiles it with one tippecanoe, which stops working at tens of millions of features: the intermediate outgrows the pod's disk and tippecanoe runs for hours. `--pmtiles-chunks N` replaces it with three jobs (#83):
+The PMTiles step runs in one pod by default. It writes the whole dataset as GeoJSONSeq to local disk and tiles it with one tippecanoe, which stops working at tens of millions of features: the intermediate outgrows the pod's disk and tippecanoe runs for hours. `--pmtiles-chunks N` replaces it with four jobs (#83):
 
 | File | Purpose |
 |------|---------|
 | `<name>-pmtiles-parts.yaml` | Indexed Job. Pod *i* tiles the *i*-th of N contiguous row ranges at zooms `--pmtiles-split-zoom` (default 7) and up |
 | `<name>-pmtiles-overview.yaml` | One pod tiles every zoom below the split zoom from the whole dataset, simplified to half a pixel at its top zoom |
-| `<name>-pmtiles-merge.yaml` | `tile-join -pk` of the overview and the parts, after both finish |
+| `<name>-pmtiles-merge.yaml` | `tile-join -pk` of the overview and the parts, after both finish, into an `.mbtiles` kept beside the parts |
+| `<name>-pmtiles-finish.yaml` | Writes the `.mbtiles` as the `.pmtiles` with `hexbuild pmtiles-pack`, checks and uploads it, and removes the parts |
 
 Convert writes rows in Hilbert order, so each row range is a compact patch of the map and the parts seldom share a tile. The low zooms, where every part would land in the same few tiles, come from the overview instead. The merge refuses to run unless every part and the overview are present.
 
-The merge passes `-pk` on purpose. Without it, `tile-join` drops any merged tile over 500 KB, features and all, and still exits 0. With it, such a tile is kept whole, and the merge's `hexbuild pmtiles-check` step reports how many tiles are over the limit and at which zooms. If it reports any, raise `--pmtiles-split-zoom` or use fewer chunks. `--pmtiles-storage` sets each pod's ephemeral storage (default 50Gi).
+The merge passes `-pk` on purpose. Without it, `tile-join` drops any merged tile over 500 KB, features and all, and still exits 0. With it, such a tile is kept whole, and the finish step's `hexbuild pmtiles-check` reports how many tiles are over the limit and at which zooms. If it reports any, raise `--pmtiles-split-zoom` or use fewer chunks. `--pmtiles-storage` sets each pod's ephemeral storage (default 50Gi).
+
+`tile-join` could write the `.pmtiles` itself, but it does that on one thread that mostly waits for the disk, for as long as hours, and leaves the rest of the merge pod's cpu request idle. The finish pod requests 1 cpu, and 2Gi unless the feature check is on (#457). `--pmtiles-memory` sets the memory of the other three, and of the finish pod with the feature check.
 
 Inputs with `--no-spatial-order` still work, but their row ranges are not compact, so neighbouring parts overlap more and oversized tiles are more likely.
 

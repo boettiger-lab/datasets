@@ -85,7 +85,7 @@ class TestChunked:
         tip = _line(overview, "tippecanoe ")
         assert "$DROP_FLAGS" in tip and "-Z 0 -z 6" in tip
         assert "-select _cng_fid,apn" in _line(overview, "ogr2ogr ")
-        assert "Tiles over 500 KB are expected" in _script(files["parcels-ca-pmtiles-merge.yaml"])
+        assert "Tiles over 500 KB are expected" in _script(files["parcels-ca-pmtiles-finish.yaml"])
 
     def test_min_zoom_at_the_split_leaves_out_the_overview(self, tmp_path):
         _generate(tmp_path, pmtiles_chunks=4)
@@ -95,7 +95,7 @@ class TestChunked:
         merge = _script(files["parcels-ca-pmtiles-merge.yaml"])
         assert "overview.pmtiles" not in merge and "missing overview" not in merge
         assert "of 4 PMTiles inputs missing" in merge
-        assert "tile-join -pk --force -o /tmp/$DATASET.pmtiles $PARTS" in merge
+        assert "tile-join -pk --force -o /tmp/merged.mbtiles $PARTS" in merge
         orch = (tmp_path / "workflow.yaml").read_text()
         assert "pmtiles-overview" not in orch
         assert "pmtiles-overview" not in (tmp_path / "configmap.yaml").read_text()

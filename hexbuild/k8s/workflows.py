@@ -1481,7 +1481,8 @@ def generate_dataset_workflow(
         _print_armada_submit_order(
             output_path, output_dir, k8s_name,
             ["setup-bucket", "convert", "plan", "pmtiles", "pmtiles-parts",
-             "pmtiles-overview", "hex", "repartition", "rollup", "pmtiles-merge", "checksums"],
+             "pmtiles-overview", "hex", "repartition", "rollup", "pmtiles-merge",
+             "pmtiles-finish", "checksums"],
             deferred=deferred)
         if config.armada_lookout_url:
             print(f"\nMonitor at: {config.armada_lookout_url}")
@@ -1498,6 +1499,7 @@ def generate_dataset_workflow(
             if (output_path / f"{k8s_name}-pmtiles-overview.yaml").exists():
                 print(f"  - {k8s_name}-pmtiles-overview.yaml")
             print(f"  - {k8s_name}-pmtiles-merge.yaml")
+            print(f"  - {k8s_name}-pmtiles-finish.yaml")
         else:
             print(f"  - {k8s_name}-pmtiles.yaml")
         print(f"  - {k8s_name}-hex.yaml" + (" (upper bound; the workflow sizes it to the plan)" if planned else ""))
@@ -3360,7 +3362,7 @@ def _generate_pmtiles_chunked_jobs(manager, dataset_name, bucket, output_path, c
                                    no_drop: bool = False,
                                    feature_check: Optional[str] = None,
                                    min_area_m2: Optional[float] = None):
-    """Generate the three jobs of a chunked PMTiles build (#83).
+    """Generate the four jobs of a chunked PMTiles build (#83).
 
     * ``<name>-pmtiles-parts``: an indexed Job. Pod *i* tiles the *i*-th of
       *chunks* contiguous row ranges of the converted GeoParquet at zooms
@@ -3369,12 +3371,18 @@ def _generate_pmtiles_chunked_jobs(manager, dataset_name, bucket, output_path, c
     * ``<name>-pmtiles-overview``: one pod tiles every zoom below
       ``split_zoom`` from the whole dataset, simplified to half a pixel at its
       highest zoom so its disk stays bounded.
-    * ``<name>-pmtiles-merge``: ``tile-join -pk`` of the overview and the parts.
+    * ``<name>-pmtiles-merge``: ``tile-join -pk`` of the overview and the parts,
+      left on S3 as an ``.mbtiles``.
+    * ``<name>-pmtiles-finish``: writes that as the ``.pmtiles``, checks and
+      publishes it, and removes the parts. tile-join would do this itself, but
+      on one thread that mostly waits for the disk, which left a 3-cpu pod at
+      22% of its request for as long as it ran (#457). NRP does not check the
+      cpu of a pod that requests 1.
 
     The merge passes ``-pk``. Without it, tile-join drops a merged tile over
     500 KB, printing one stderr line and exiting 0, which on a fixture lost two
     z5 tiles (measured on #83). Kept whole, such a tile loses no features; the
-    merge reports any with ``pmtiles-check`` instead. Every part leaves a
+    finish step reports any with ``pmtiles-check`` instead. Every part leaves a
     marker (its tiles, or ``.empty`` for an empty range), and the merge refuses
     to run unless all *chunks* markers are there.
 
@@ -3414,7 +3422,7 @@ def _generate_pmtiles_chunked_jobs(manager, dataset_name, bucket, output_path, c
                    else tippecanoe_flags)
     parts_choose_sh = "" if no_drop else _choose_drop_flags_sh("/tmp/$PART.parquet")
 
-    def pod_spec(name, script):
+    def pod_spec(name, script, cpu="4", memory=memory):
         spec = {
             "restartPolicy": "Never",
             "containers": [{
@@ -3427,15 +3435,15 @@ def _generate_pmtiles_chunked_jobs(manager, dataset_name, bucket, output_path, c
                     {"name": "DATASET", "value": s3_basename},
                     {"name": "DUCKDB_MEMORY_LIMIT", "value": _duckdb_memory_limit(memory)},
                     # DuckDB's thread count; without it, one per core of the node (#445).
-                    {"name": "CNG_POD_CPU", "value": "4"},
+                    {"name": "CNG_POD_CPU", "value": cpu},
                 ],
                 "volumeMounts": [
                     {"name": "rclone-config", "mountPath": "/root/.config/rclone", "readOnly": True}
                 ],
                 "command": ["bash", "-c", script],
                 "resources": {
-                    "requests": {"cpu": "4", "memory": memory, "ephemeral-storage": storage},
-                    "limits": {"cpu": "4", "memory": memory, "ephemeral-storage": storage},
+                    "requests": {"cpu": cpu, "memory": memory, "ephemeral-storage": storage},
+                    "limits": {"cpu": cpu, "memory": memory, "ephemeral-storage": storage},
                 },
             }],
             "volumes": [
@@ -3512,7 +3520,8 @@ rclone copyto /tmp/overview.pmtiles {parts_dir}/overview.pmtiles
 
     merge_script = f"""set -eo pipefail
 mkdir -p /tmp/parts
-rclone copy {parts_dir}/ /tmp/parts/
+# The .mbtiles there, if any, is an earlier attempt's join.
+rclone copy --exclude '*.mbtiles' {parts_dir}/ /tmp/parts/
 # Every index must have left its tiles or an .empty marker, and the overview
 # must be there; a merge of what happens to be present would publish a map
 # with holes (#83).
@@ -3526,18 +3535,33 @@ for i in $(seq 0 {chunks - 1}); do
   elif [ ! -f $P.empty ]; then echo "✗ missing part $i"; MISSING=$((MISSING + 1)); fi
 done
 {overview_check}if [ "$MISSING" -gt 0 ]; then echo "✗ $MISSING of {n_inputs} PMTiles inputs missing; not merging."; exit 1; fi
-# -pk keeps a merged tile over 500 KB. Without it tile-join drops the tile,
+{_TIPPECANOE_SETUP_SH}# -pk keeps a merged tile over 500 KB. Without it tile-join drops the tile,
 # features and all, and still exits 0 (#83).
-tile-join -pk --force -o /tmp/$DATASET.pmtiles {overview_input}$PARTS
-{size_note}hexbuild pmtiles-check /tmp/$DATASET.pmtiles
-{feature_check_sh}
-rclone copy /tmp/$DATASET.pmtiles {config.rclone_remote}:{bucket}/{s3_parent_dir}
-rclone purge {parts_dir}
+tile-join -pk --force -o /tmp/merged.mbtiles {overview_input}$PARTS
+rclone copyto /tmp/merged.mbtiles {parts_dir}/merged.mbtiles
 """
     merge = job("pmtiles-merge", pod_spec("pmtiles-merge", merge_script),
                 completions=1, parallelism=1, backoffLimit=retries,
                 podFailurePolicy=_ignore_disruptions())
     manager.save_job_yaml(merge, str(output_path / f"{dataset_name}-pmtiles-merge.yaml"))
+
+    finish_script = f"""set -eo pipefail
+rclone copyto {parts_dir}/merged.mbtiles /tmp/merged.mbtiles
+hexbuild pmtiles-pack /tmp/merged.mbtiles /tmp/$DATASET.pmtiles
+rm /tmp/merged.mbtiles
+{size_note}hexbuild pmtiles-check /tmp/$DATASET.pmtiles
+{feature_check_sh}
+rclone copy /tmp/$DATASET.pmtiles {config.rclone_remote}:{bucket}/{s3_parent_dir}
+rclone purge {parts_dir}
+"""
+    # At 1 cpu and 2Gi NRP checks neither. The feature check reads the
+    # GeoParquet with DuckDB and decodes tiles, so it gets the build's memory.
+    finish = job("pmtiles-finish",
+                 pod_spec("pmtiles-finish", finish_script, cpu="1",
+                          memory=memory if feature_check_sh else "2Gi"),
+                 completions=1, parallelism=1, backoffLimit=retries,
+                 podFailurePolicy=_ignore_disruptions())
+    manager.save_job_yaml(finish, str(output_path / f"{dataset_name}-pmtiles-finish.yaml"))
     overview_note = (f"overview at z{low_zoom}-z{split_zoom - 1}" if overview_wanted
                      else "no overview (min zoom = split zoom)")
     print(f"  PMTiles: {chunks} parts at z{split_zoom}-z{top_zoom}"
@@ -4086,7 +4110,7 @@ def _generate_configmap(dataset_name, namespace, output_path, gen_command):
     import yaml
 
     # Read all job YAML files
-    job_files = [f"{dataset_name}-setup-bucket.yaml", f"{dataset_name}-convert.yaml", f"{dataset_name}-plan.yaml", f"{dataset_name}-pmtiles.yaml", f"{dataset_name}-pmtiles-parts.yaml", f"{dataset_name}-pmtiles-overview.yaml", f"{dataset_name}-pmtiles-merge.yaml", f"{dataset_name}-hex.yaml", f"{dataset_name}-repartition.yaml", f"{dataset_name}-repartition-parts.yaml", f"{dataset_name}-repartition-join.yaml", f"{dataset_name}-repartition-finish.yaml", f"{dataset_name}-rollup.yaml", f"{dataset_name}-checksums.yaml"]
+    job_files = [f"{dataset_name}-setup-bucket.yaml", f"{dataset_name}-convert.yaml", f"{dataset_name}-plan.yaml", f"{dataset_name}-pmtiles.yaml", f"{dataset_name}-pmtiles-parts.yaml", f"{dataset_name}-pmtiles-overview.yaml", f"{dataset_name}-pmtiles-merge.yaml", f"{dataset_name}-pmtiles-finish.yaml", f"{dataset_name}-hex.yaml", f"{dataset_name}-repartition.yaml", f"{dataset_name}-repartition-parts.yaml", f"{dataset_name}-repartition-join.yaml", f"{dataset_name}-repartition-finish.yaml", f"{dataset_name}-rollup.yaml", f"{dataset_name}-checksums.yaml"]
     data = {}
 
     for job_file in job_files:
@@ -4246,7 +4270,7 @@ def _generate_argo_workflow(dataset_name, namespace, output_path, output_dir,
             count, rather than applying the hex Job as generated.
         max_parallelism: Cap on the hex Job's parallelism when it is resized.
         pmtiles_chunked: Run the chunked PMTiles parts and overview beside the
-            hex step, then merge them once both finish (#83), instead of one
+            hex step, then merge and publish them once both finish (#83), instead of one
             PMTiles Job left running in the background.
         repartition_pod_rows: Let repartition divide the h0 partitions among
             pods when the hex has more rows than this (#442). 0 keeps one pod.
@@ -4290,11 +4314,13 @@ kubectl patch --local -f /yamls/{dataset_name}-hex.yaml --type merge \\
 echo "Step 4: Merging PMTiles parts..."
 {overview_wait}wait_job {dataset_name}-pmtiles-parts {namespace} 172800
 kubectl apply -f /yamls/{dataset_name}-pmtiles-merge.yaml -n {namespace}
-wait_job {dataset_name}-pmtiles-merge {namespace} 14400
+wait_job {dataset_name}-pmtiles-merge {namespace} 172800
+kubectl apply -f /yamls/{dataset_name}-pmtiles-finish.yaml -n {namespace}
+wait_job {dataset_name}-pmtiles-finish {namespace} 172800
 """
         pmtiles_jobs = (f"{dataset_name}-pmtiles-parts "
                         + (f"{dataset_name}-pmtiles-overview " if has_overview else "")
-                        + f"{dataset_name}-pmtiles-merge")
+                        + f"{dataset_name}-pmtiles-merge {dataset_name}-pmtiles-finish")
     else:
         pmtiles_apply = f"kubectl apply -f /yamls/{dataset_name}-pmtiles.yaml -n {namespace}\n"
         # The checksums step reads the PMTiles, so it waits for them here.
