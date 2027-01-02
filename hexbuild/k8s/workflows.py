@@ -3164,18 +3164,19 @@ def _pmtiles_max_zoom(h3_resolution: Optional[int], max_zoom: Optional[int]) -> 
     return 13  # default matches res-10
 
 
-# tippecanoe flags that bound tile size by dropping features, smallest first,
-# and those that instead keep every feature at every zoom built (#383). The
-# lossless set is for a layer whose high zooms must be complete, such as
-# parcels: dense tiles then grow past 500 KB rather than lose features.
-#
-# Not --drop-densest-as-needed (#452): it ranks a feature by the distance to its
-# neighbour, not by size, and applies one threshold to a whole zoom, so a dense
-# cluster on one continent removed country-sized polygons on another wherever
-# they had small neighbours. Nor a --coalesce flag, which merges features and
-# gives the result one feature's id and attributes.
-_TIPPECANOE_DROP_FLAGS = "--drop-smallest-as-needed"
+# How tippecanoe bounds tile size. By default the pod chooses what to drop from
+# the sizes of the polygons it tiles (#452), into $DROP_FLAGS; see
+# vector/pmtiles_chunks.py. The lossless flags keep every feature at every zoom
+# built (#383), for a layer whose high zooms must be complete, such as parcels:
+# dense tiles then grow past 500 KB rather than lose features.
+_TIPPECANOE_DROP_FLAGS = "$DROP_FLAGS"
 _TIPPECANOE_NO_DROP_FLAGS = "--no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction"
+
+
+def _choose_drop_flags_sh(parquet: str) -> str:
+    """The shell line that sets $DROP_FLAGS for the polygons in *parquet*. An
+    assignment of its own, so that `set -e` stops the pod if it fails."""
+    return f"DROP_FLAGS=$(hexbuild pmtiles-drop-flags {parquet})\n"
 
 
 def _pmtiles_zooms(h3_resolution, max_zoom, min_zoom) -> Tuple[int, int]:
@@ -3261,6 +3262,7 @@ def _generate_pmtiles_job(manager, dataset_name, source_url, bucket, output_path
     select = _pmtiles_select(columns)
     drop_flags = _TIPPECANOE_NO_DROP_FLAGS if no_drop else _TIPPECANOE_DROP_FLAGS
     s3_dataset_name = s3_dataset or dataset_name
+    choose_sh = "" if no_drop else _choose_drop_flags_sh(f"s3://{bucket}/{s3_dataset_name}.parquet")
     feature_check_sh = _pmtiles_feature_check_sh(
         feature_check, no_drop, "/tmp/$DATASET.pmtiles",
         f"s3://{bucket}/{s3_dataset_name}.parquet", low_zoom, top_zoom, min_area_m2)
@@ -3289,6 +3291,7 @@ def _generate_pmtiles_job(manager, dataset_name, source_url, bucket, output_path
                 {"name": "TMPDIR", "value": "/tmp"},
                 {"name": "BUCKET", "value": bucket},
                 {"name": "DATASET", "value": s3_basename},
+                {"name": "DUCKDB_MEMORY_LIMIT", "value": _duckdb_memory_limit(memory)},
                 # DuckDB's thread count; without it, one per core of the node (#445).
                 {"name": "CNG_POD_CPU", "value": "4"},
             ],
@@ -3305,7 +3308,7 @@ ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq{select} /tmp/$DATASET.geo
 # showed 1 at z0 and 97 at z6. The rate applies only to points, so lines and
 # polygons tile identically. The drop flags bound tile size, unless the build
 # is lossless (--pmtiles-no-drop, #383).
-tippecanoe -o /tmp/$DATASET.pmtiles -l $DATASET -r1 {drop_flags} -Z {low_zoom} -z {top_zoom} --force /tmp/$DATASET.geojsonl
+{choose_sh}tippecanoe -o /tmp/$DATASET.pmtiles -l $DATASET -r1 {drop_flags} -Z {low_zoom} -z {top_zoom} --force /tmp/$DATASET.geojsonl
 {feature_check_sh}
 # Upload to S3 using rclone
 rclone copy /tmp/$DATASET.pmtiles {config.rclone_remote}:{bucket}/{s3_parent_dir}
@@ -3409,6 +3412,7 @@ def _generate_pmtiles_chunked_jobs(manager, dataset_name, bucket, output_path, c
     tippecanoe_flags = f"-l $DATASET -r1 {_TIPPECANOE_DROP_FLAGS} --force"
     parts_flags = (f"-l $DATASET -r1 {_TIPPECANOE_NO_DROP_FLAGS} --force" if no_drop
                    else tippecanoe_flags)
+    parts_choose_sh = "" if no_drop else _choose_drop_flags_sh("/tmp/$PART.parquet")
 
     def pod_spec(name, script):
         spec = {
@@ -3469,7 +3473,7 @@ if [ ! -f /tmp/$PART.parquet ]; then
   exit 0
 fi
 ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq{select} /tmp/$PART.geojsonl /tmp/$PART.parquet
-rm /tmp/$PART.parquet
+{parts_choose_sh}rm /tmp/$PART.parquet
 {_TIPPECANOE_SETUP_SH}# -r1 and the drop flags match the single-pod job (#319). -Z: the parts build
 # only the high zooms; the overview pod builds the rest (#83).
 tippecanoe -o /tmp/$PART.pmtiles {parts_flags} -Z {split_zoom} -z {top_zoom} /tmp/$PART.geojsonl
@@ -3486,7 +3490,7 @@ rclone copyto /tmp/$PART.pmtiles {parts_dir}/$PART.pmtiles
 # The whole dataset, simplified to half a pixel at z{split_zoom - 1}, so the
 # overview's input and tippecanoe's temporary files stay small (#83).
 hexbuild pmtiles-chunk --input {input_url} --output /tmp/overview.parquet --simplify {tolerance!r}
-{_TIPPECANOE_SETUP_SH}ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq{select} /vsistdout/ /tmp/overview.parquet \\
+{_choose_drop_flags_sh("/tmp/overview.parquet")}{_TIPPECANOE_SETUP_SH}ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq{select} /vsistdout/ /tmp/overview.parquet \\
   | tippecanoe -o /tmp/overview.pmtiles {tippecanoe_flags} -Z {low_zoom} -z {split_zoom - 1}
 rclone copyto /tmp/overview.pmtiles {parts_dir}/overview.pmtiles
 """

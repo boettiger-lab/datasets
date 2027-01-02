@@ -83,9 +83,9 @@ These options apply to the single-pod job and to chunked builds (#383):
 | `--pmtiles-max-zoom Z` | Highest zoom. Default: H3 resolution + 3 (z13 at resolution 10) |
 | `--pmtiles-min-zoom Z` | Lowest zoom (default 0). In a chunked build, setting it to the split zoom leaves out the overview, and the merge joins the parts alone. The split zoom defaults to the min zoom when that is above 7 |
 | `--pmtiles-columns a,b,c` | The attributes the tiles carry, passed to `ogr2ogr -select`. `_cng_fid` is always kept so tiles still join to the GeoParquet and the hex |
-| `--pmtiles-no-drop` | Keep every feature: tippecanoe runs with `--no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction` in place of `--drop-smallest-as-needed`. In a chunked build it applies to the parts; the overview still drops, since a lossless low zoom of a dense layer cannot be tiled |
+| `--pmtiles-no-drop` | Keep every feature: tippecanoe runs with `--no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction` instead of dropping any. In a chunked build it applies to the parts; the overview still drops, since a lossless low zoom of a dense layer cannot be tiled |
 
-By default tippecanoe keeps each tile under 500 KB by dropping features, the smallest first. Some layers must be complete at high zooms. Statewide parcels with ~185 attributes lost parcels at z14 this way. For a layer like that, build a high-zoom-only lossless tileset, and expect `pmtiles-check` to report tiles over 500 KB:
+By default tippecanoe keeps each tile under 500 KB by dropping features: the smallest first where polygon sizes vary a lot, and the most crowded first otherwise, as in a grid, which each pod decides from the polygons it tiles. Some layers must be complete at high zooms. Statewide parcels with ~185 attributes lost parcels at z14 this way. For a layer like that, build a high-zoom-only lossless tileset, and expect `pmtiles-check` to report tiles over 500 KB:
 
 ```bash
 hexbuild workflow ... --pmtiles-chunks 50 \

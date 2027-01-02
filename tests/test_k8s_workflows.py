@@ -337,7 +337,7 @@ class TestWorkflowGeneration:
             script = job["spec"]["template"]["spec"]["containers"][0]["command"][-1]
             line = next(ln for ln in script.splitlines() if ln.startswith("tippecanoe "))
             assert " -r1 " in line
-            assert "--drop-smallest-as-needed" in line
+            assert "$DROP_FLAGS" in line
 
     def test_pmtiles_job_exports_tippecanoe_max_threads(self):
         """TIPPECANOE_MAX_THREADS must be exported so the child tippecanoe sees it (#77)."""
@@ -445,7 +445,7 @@ class TestWorkflowGeneration:
             command = job["spec"]["template"]["spec"]["containers"][0]["command"][2]
             assert "--extend-zooms-if-still-dropping" not in command
             assert "-z 13" in command
-            assert "--drop-smallest-as-needed" in command
+            assert "$DROP_FLAGS" in command
 
     @pytest.mark.timeout(5)
     def test_pmtiles_max_zoom_override(self):
