@@ -2735,7 +2735,7 @@ class TestRepartitionSortRanges:
             for part in range(1, n):
                 repartition_part(part=part, source_parquet=src, **out)
             first = next(h0 for h0, _, part, _ in planned if part == 0)
-            with pytest.raises(RuntimeError, match="is missing or short"):
+            with pytest.raises(RuntimeError, match="pieces missing or short"):
                 join_partition(index=self.H0S.index(first), **out)
             repartition_part(part=0, source_parquet=src, **out)
             assert not os.path.exists(f"{tmpdir}/parts"), "a part published an undivided file"

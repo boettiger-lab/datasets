@@ -691,8 +691,7 @@ def repartition_part(
         return
     plan_id = _plan_id(con, plan_url)
     done = _published(con, output_dir, partitions, plan_id)
-    done_pieces = [unit for unit, ranges in pieces.items()
-                   if _piece_done(con, _piece_url(chunks_dir, plan_id, *unit), ranges)]
+    done_pieces = _pieces_done(con, chunks_dir, plan_id, pieces)
     if done or done_pieces:
         print(f"Part {part}: {len(done) + len(done_pieces)} of {planned} h0 partitions were published "
               f"by an earlier attempt, skipping them: "
@@ -718,11 +717,22 @@ def repartition_part(
         _write_partitions(con, chunks_dir, output_dir, chunks, partitions, largest, plan_id)
 
 
-def _piece_done(con, url: str, ranges: list) -> bool:
-    """Whether a piece is already written, all rows present. Its path holds the
-    plan id, so it cannot be from another build."""
-    return bool(con.execute(f"SELECT count(*) FROM glob('{url}')").fetchone()[0]) and (
-        _count(con, url) == sum(n for _, _, n in ranges))
+def _pieces_done(con, chunks_dir: str, plan_id: str,
+                 pieces: Dict[Tuple[int, int], list]) -> List[Tuple[int, int]]:
+    """The units of *pieces* already written, all rows present. Their paths hold
+    the plan id, so they cannot be from another build."""
+    if not pieces:
+        return []
+    # With a wildcard: DuckDB returns an s3:// path without one as it is,
+    # whether or not the file exists.
+    pattern = f"{chunks_dir.rstrip('/')}/_repartition/{plan_id}/*/piece_*.parquet"
+    files = {path for (path,) in con.execute(f"SELECT file FROM glob('{pattern}')").fetchall()}
+    done = []
+    for unit, ranges in pieces.items():
+        url = _piece_url(chunks_dir, plan_id, *unit)
+        if url in files and _count(con, url) == sum(n for _, _, n in ranges):
+            done.append(unit)
+    return done
 
 
 def join_partition(
@@ -753,14 +763,14 @@ def join_partition(
         return
 
     started = time.monotonic()
-    files = []
-    for piece, piece_ranges in divided[h0]:
-        url = _piece_url(chunks_dir, plan_id, h0, piece)
-        if not _piece_done(con, url, piece_ranges):
-            raise RuntimeError(
-                f"h0={h0}: piece {piece} of {len(divided[h0])} is missing or short at '{url}'. "
-                f"Run the parts again; they skip what is done.")
-        files.append(url)
+    units = {(h0, piece): piece_ranges for piece, piece_ranges in divided[h0]}
+    missing = sorted(set(units) - set(_pieces_done(con, chunks_dir, plan_id, units)))
+    if missing:
+        raise RuntimeError(
+            f"h0={h0}: {len(missing)} of {len(units)} pieces missing or short, the first at "
+            f"'{_piece_url(chunks_dir, plan_id, *missing[0])}'. Run the parts again; they "
+            f"skip what is done.")
+    files = [_piece_url(chunks_dir, plan_id, *unit) for unit in units]
     local_partition = os.path.join(LOCAL_DIR, f'h0={h0}')
     os.makedirs(local_partition, exist_ok=True)
     local_file = os.path.join(local_partition, 'data_0.parquet')
