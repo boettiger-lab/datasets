@@ -3,7 +3,7 @@
 The single-pod PMTiles step writes the whole dataset as GeoJSONSeq to local
 disk and tiles it with one tippecanoe. At tens of millions of features the
 intermediate outgrows the pod's ephemeral storage and tippecanoe runs for hours.
-The chunked backend splits the work three ways:
+The chunked backend splits the work four ways:
 
 * **parts**: an indexed Job. Pod *i* takes the *i*-th of *n* contiguous row
   ranges and tiles it at the high zooms only (``-Z split_zoom``). Convert writes
@@ -13,7 +13,8 @@ The chunked backend splits the work three ways:
   whole dataset, simplified to the overview's resolution. Low zooms are where
   every part would land in the same few tiles; built in one pass, tippecanoe
   sees all the features and drops them consistently.
-* **merge**: ``tile-join -pk`` of the overview and the parts.
+* **merge**: ``tile-join -pk`` of the overview and the parts, into an ``.mbtiles``.
+* **finish**: writes that as the ``.pmtiles`` (``pmtiles_pack``), checks and publishes it.
 
 This module holds the pieces these pods share: reading one row range of the
 GeoParquet, optionally simplified, into a local parquet that ``ogr2ogr`` turns

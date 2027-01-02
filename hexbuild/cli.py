@@ -743,6 +743,12 @@ def main():
     check_pm_parser.add_argument("--limit", type=int, default=None, metavar="BYTES",
                                  help="Tile size limit in bytes (default 500000, tippecanoe's)")
 
+    pack_pm_parser = subparsers.add_parser(
+        "pmtiles-pack",
+        help="Write tile-join's .mbtiles as a .pmtiles, copying the tiles as they are (#457)")
+    pack_pm_parser.add_argument("source", help="A local .mbtiles from tile-join or tippecanoe")
+    pack_pm_parser.add_argument("output", help="The local .pmtiles to write")
+
     features_pm_parser = subparsers.add_parser(
         "pmtiles-features",
         help="Count the features in a PMTiles archive against its GeoParquet (#416)")
@@ -1401,6 +1407,11 @@ def _dispatch(args):
         with contextlib.redirect_stdout(sys.stderr):
             flags = drop_flags(args.source)
         print(flags)
+
+    elif args.command == "pmtiles-pack":
+        from .vector.pmtiles_pack import pack_pmtiles
+        done = pack_pmtiles(args.source, args.output)
+        print(f"{done['tiles']:,} tiles ({done['contents']:,} distinct), {done['bytes']:,} bytes")
 
     elif args.command == "pmtiles-check":
         from .vector.pmtiles import oversized_tiles, TILE_SIZE_LIMIT
