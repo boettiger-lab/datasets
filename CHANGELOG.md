@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.0] - 2027-01-02
+
 ### Changed
 - **A very large h0 partition is divided among pods** (#442). Repartition gave each h0 partition to one pod, so the largest, 700M rows in one layer, took an hour or more and was lost whole to every preemption. One over `--repartition-pod-rows` is now cut between features into sorted pieces, which the part pods write, and the new `<name>-repartition-join` Job puts them together at default priority. The output files are the same. `repartition --finish` also refuses a file that was not written for its plan, even with the right number of rows. Manifests generated earlier keep the old behaviour; regenerate the workflow to use this.
 
@@ -594,6 +596,7 @@ First release published to PyPI (`pip install cng-datasets`) via trusted publish
 - Resolution override behavior with helpful messages
 - Memory efficiency for large polygon processing
 
+[0.25.0]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.25.0
 [0.24.2]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.24.2
 [0.24.1]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.24.1
 [0.24.0]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.24.0
