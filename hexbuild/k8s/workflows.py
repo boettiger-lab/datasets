@@ -3164,11 +3164,17 @@ def _pmtiles_max_zoom(h3_resolution: Optional[int], max_zoom: Optional[int]) -> 
     return 13  # default matches res-10
 
 
-# tippecanoe flags that bound tile size by dropping and coalescing features,
+# tippecanoe flags that bound tile size by dropping features, smallest first,
 # and those that instead keep every feature at every zoom built (#383). The
 # lossless set is for a layer whose high zooms must be complete, such as
 # parcels: dense tiles then grow past 500 KB rather than lose features.
-_TIPPECANOE_DROP_FLAGS = "--coalesce-densest-as-needed --drop-densest-as-needed"
+#
+# Not --drop-densest-as-needed (#452): it ranks a feature by the distance to its
+# neighbour, not by size, and applies one threshold to a whole zoom, so a dense
+# cluster on one continent removed country-sized polygons on another wherever
+# they had small neighbours. Nor a --coalesce flag, which merges features and
+# gives the result one feature's id and attributes.
+_TIPPECANOE_DROP_FLAGS = "--drop-smallest-as-needed"
 _TIPPECANOE_NO_DROP_FLAGS = "--no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction"
 
 

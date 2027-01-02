@@ -2,7 +2,7 @@
 Read tile-accurate field metadata from a PMTiles archive footer.
 
 tippecanoe writes only a *subset* of the source columns into the vector tiles
-(after any ``-y``/``-x`` includes, drop-densest, and attribute coercion), so the
+(after any ``-y``/``-x`` includes, feature dropping, and attribute coercion), so the
 PMTiles schema differs from the source GeoParquet schema. The authoritative tile
 schema is ``vector_layers[].fields`` in the PMTiles metadata blob. This module
 reads that blob from the archive footer — locally or over an HTTP/S3 byte range,

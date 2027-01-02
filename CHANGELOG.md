@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Large polygons stay on the map at low zoom** (#452). PMTiles were built with `--drop-densest-as-needed`, which ranks a feature by the distance to its neighbour, not by its size, and applies one threshold to a whole zoom. In a layer with a very dense cluster, large polygons with small neighbours disappeared even on another continent, with no error. The generated command now drops the smallest features first. `--coalesce-densest-as-needed` is gone too: beside the old flag it changed nothing, and beside the new one it would merge features under one id. Regenerate a dataset's workflow and rebuild its PMTiles to pick this up.
+
 ### Changed
 - **A preempted repartition part skips what it has already published** (#442). It began again from its first partition; on a busy cluster, seven parts were preempted 29 times in 20 minutes. Each plan now has an id, which the partitions written for it carry in their parquet metadata as `repartition_plan`. A restarted part skips a partition with that id and the planned number of rows, so a file left by an earlier build is never taken for a finished one.
 

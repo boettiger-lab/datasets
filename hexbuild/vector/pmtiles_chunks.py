@@ -12,7 +12,7 @@ The chunked backend splits the work three ways:
 * **overview**: one pod tiles the low zooms (below ``split_zoom``) from the
   whole dataset, simplified to the overview's resolution. Low zooms are where
   every part would land in the same few tiles; built in one pass, tippecanoe
-  sees all the features and drops the densest consistently.
+  sees all the features and drops the smallest consistently.
 * **merge**: ``tile-join -pk`` of the overview and the parts.
 
 This module holds the piece the parts and the overview share: reading one row
