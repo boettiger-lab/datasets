@@ -192,7 +192,7 @@ class TestDropFlags:
                                     "geometry": {"type": "Polygon", "coordinates": _square(x, y, r)}}) + "\n")
         parquet = tmp_path / "in.parquet"
         setup_duckdb_connection().execute(
-            f"COPY (SELECT ST_GeomFromGeoJSON(geometry::VARCHAR) AS geometry FROM"
+            f"COPY (SELECT geometry FROM"
             f" read_json('{src}', format='newline_delimited')) TO '{parquet}' (FORMAT PARQUET)")
         kept = {}
         for flags in (DROP_DENSEST, DROP_SMALLEST):
