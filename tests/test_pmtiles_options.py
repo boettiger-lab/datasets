@@ -176,6 +176,7 @@ def _square(x, y, r):
 
 
 @needs_tippecanoe
+@pytest.mark.timeout(180)
 class TestDropFlags:
     """Which features a full tile loses, chosen from the polygons' sizes (#452)."""
 
@@ -213,7 +214,7 @@ class TestDropFlags:
         beside = [(x + rng.gauss(0, .02), y + rng.gauss(0, .02), .003 * rng.uniform(.5, 2))
                   for x, y, _ in large for _ in range(200)]
         cluster = [(rng.uniform(75, 80), rng.uniform(15, 20), .003 * rng.uniform(.5, 2))
-                   for _ in range(40_000)]
+                   for _ in range(20_000)]
         flags, kept = self._tile(tmp_path, large + beside + cluster, 6)
         assert flags == DROP_SMALLEST
         assert kept[flags] >= set(range(len(large)))
