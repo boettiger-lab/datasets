@@ -149,7 +149,4 @@ def test_same_archive_as_tile_join_writes(tmp_path, monkeypatch):
         m.pop("generator_options")      # the output's own name
         m["antimeridian_adjusted_bounds"] = [
             round(float(v), 4) for v in m["antimeridian_adjusted_bounds"].split(",")]
-    # tile-join names the tileset after its output file.
-    for key in ("name", "description"):
-        a.pop(key), b.pop(key)
     assert a == b
