@@ -7,6 +7,7 @@ overview when nothing lies below the split zoom.
 """
 
 import json
+import math
 import random
 import shutil
 import subprocess
@@ -180,17 +181,16 @@ def _square(x, y, r):
 class TestDropFlags:
     """Which features a full tile loses, chosen from the polygons' sizes (#452)."""
 
-    def _tile(self, tmp_path, squares, zoom):
-        """(flags chosen, {flags: ids kept at *zoom*}) for a layer of squares."""
+    def _tile(self, tmp_path, polygons, zoom, rng, note_bytes):
+        """(flags chosen, {flags: ids kept at *zoom*}) for a layer of polygons."""
         from hexbuild.vector.h3_tiling import setup_duckdb_connection
         from hexbuild.vector.pmtiles_chunks import DROP_DENSEST, DROP_SMALLEST, drop_flags
-        rng = random.Random(452)
         src = tmp_path / "in.geojsonl"
         with open(src, "w") as f:
-            for i, (x, y, r) in enumerate(squares):
+            for i, rings in enumerate(polygons):
                 f.write(json.dumps({"type": "Feature",
-                                    "properties": {"_cng_fid": i, "note": rng.randbytes(40).hex()},
-                                    "geometry": {"type": "Polygon", "coordinates": _square(x, y, r)}}) + "\n")
+                                    "properties": {"_cng_fid": i, "note": rng.randbytes(note_bytes).hex()},
+                                    "geometry": {"type": "Polygon", "coordinates": rings}}) + "\n")
         parquet = tmp_path / "in.parquet"
         setup_duckdb_connection().execute(
             f"COPY (SELECT geometry FROM"
@@ -210,21 +210,24 @@ class TestDropFlags:
     def test_large_polygons_outlast_a_dense_cluster_elsewhere(self, tmp_path):
         from hexbuild.vector.pmtiles_chunks import DROP_DENSEST, DROP_SMALLEST
         rng = random.Random(452)
-        large = [(-66 + 5 * a, -18 + 5 * b, 2) for a in range(4) for b in range(3)]
-        beside = [(rng.uniform(-68, -49), rng.uniform(-20, -6), .003 * rng.uniform(.5, 2))
-                  for _ in range(6_000)]
-        # At 100,000 the loss does not show.
-        cluster = [(rng.uniform(75, 80), rng.uniform(15, 20), .003 * rng.uniform(.5, 2))
-                   for _ in range(200_000)]
-        flags, kept = self._tile(tmp_path, large + beside + cluster, 6)
+
+        def blob(x, y, r, n):
+            ring = [[x + r * (1 + .1 * rng.random()) * math.cos(2 * math.pi * i / n),
+                     y + r * (1 + .1 * rng.random()) * math.sin(2 * math.pi * i / n)] for i in range(n)]
+            return [ring + ring[:1]]
+        large = [blob(-66 + 5 * a, -18 + 5 * b, 2, 400) for a in range(4) for b in range(3)]
+        beside = [blob(rng.uniform(-68, -49), rng.uniform(-20, -6), .003, 6) for _ in range(6_000)]
+        # With a cluster of 100,000 the old flags still kept the large ones.
+        cluster = [blob(75 + 5 * rng.random(), 15 + 5 * rng.random(), .003, 6) for _ in range(200_000)]
+        flags, kept = self._tile(tmp_path, large + beside + cluster, 6, rng, 40)
         assert flags == DROP_SMALLEST
         assert kept[flags] >= set(range(len(large)))
-        assert not kept[DROP_DENSEST] >= set(range(len(large)))     # the fixture shows the loss
+        assert not kept[DROP_DENSEST] & set(range(len(large)))      # the old flags lose them all
 
     def test_a_grid_is_thinned_evenly(self, tmp_path):
         from hexbuild.vector.pmtiles_chunks import DROP_DENSEST, DROP_SMALLEST
-        grid = [(-100 + .1 * i, 5 + .1 * j, .05) for i in range(300) for j in range(200)]
-        flags, kept = self._tile(tmp_path, grid, 4)
+        grid = [_square(-100 + .1 * i, 5 + .1 * j, .05) for i in range(300) for j in range(200)]
+        flags, kept = self._tile(tmp_path, grid, 4, random.Random(452), 60)
         assert flags == DROP_DENSEST
 
         def regions(ids):
