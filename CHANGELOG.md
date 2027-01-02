@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.2] - 2027-01-02
+
 ### Fixed
 - **Large polygons stay on the map at low zoom** (#452). PMTiles were built with `--drop-densest-as-needed`, which ranks a feature by the distance to its neighbour, not by its size, and applies one threshold to a whole zoom. In a layer with a very dense cluster, large polygons with small neighbours disappeared even on another continent, with no error. Each PMTiles pod now looks at the polygons it tiles: if the largest tenth hold at least half the area, it drops the smallest first (`--drop-smallest-as-needed`). Grids and other layers of similar sizes, lines and points keep the old flags, because dropping the smallest left most of a uniform grid blank. Regenerate a dataset's workflow and rebuild its PMTiles to pick this up. The new command is `hexbuild pmtiles-drop-flags`.
 
@@ -589,6 +591,7 @@ First release published to PyPI (`pip install cng-datasets`) via trusted publish
 - Resolution override behavior with helpful messages
 - Memory efficiency for large polygon processing
 
+[0.24.2]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.24.2
 [0.24.1]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.24.1
 [0.24.0]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.24.0
 [0.23.1]: https://github.com/SchmidtDSE/hexbuild/releases/tag/v0.23.1
