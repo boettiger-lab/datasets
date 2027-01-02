@@ -189,7 +189,7 @@ class TestDropFlags:
         with open(src, "w") as f:
             for i, (x, y, r) in enumerate(squares):
                 f.write(json.dumps({"type": "Feature",
-                                    "properties": {"_cng_fid": i, "note": rng.randbytes(60).hex()},
+                                    "properties": {"_cng_fid": i, "note": rng.randbytes(40).hex()},
                                     "geometry": {"type": "Polygon", "coordinates": _square(x, y, r)}}) + "\n")
         parquet = tmp_path / "in.parquet"
         setup_duckdb_connection().execute(
@@ -211,10 +211,11 @@ class TestDropFlags:
         from hexbuild.vector.pmtiles_chunks import DROP_DENSEST, DROP_SMALLEST
         rng = random.Random(452)
         large = [(-66 + 5 * a, -18 + 5 * b, 2) for a in range(4) for b in range(3)]
-        beside = [(x + rng.gauss(0, .02), y + rng.gauss(0, .02), .003 * rng.uniform(.5, 2))
-                  for x, y, _ in large for _ in range(200)]
+        beside = [(rng.uniform(-68, -49), rng.uniform(-20, -6), .003 * rng.uniform(.5, 2))
+                  for _ in range(6_000)]
+        # At 100,000 the loss does not show.
         cluster = [(rng.uniform(75, 80), rng.uniform(15, 20), .003 * rng.uniform(.5, 2))
-                   for _ in range(20_000)]
+                   for _ in range(200_000)]
         flags, kept = self._tile(tmp_path, large + beside + cluster, 6)
         assert flags == DROP_SMALLEST
         assert kept[flags] >= set(range(len(large)))
